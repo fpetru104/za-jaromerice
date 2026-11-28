@@ -27,7 +27,7 @@ const scene = new THREE.Scene();
 scene.background = new THREE.Color(0x87ceeb);
 scene.fog = new THREE.FogExp2(0x9bd3ef, 0.00075);
 
-const camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.2, 3500);
+const camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.5, 3500);
 
 const renderer = new THREE.WebGLRenderer({ antialias: true });
 renderer.setSize(window.innerWidth, window.innerHeight);
@@ -291,7 +291,7 @@ document.querySelectorAll('.teleport-buttons button').forEach((btn) => {
 // Inicializace terénu a GeoJSON světa
 async function init() {
   const hasDem = await terrain.loadOptionalDem('/terrain.json');
-  const terrainMesh = terrain.createMesh(12000, 180);
+  const terrainMesh = terrain.createMesh(12000, 320);
   scene.add(terrainMesh);
 
   try {

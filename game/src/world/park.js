@@ -11,7 +11,14 @@ export function createChateauPark(scene, terrain) {
 
   const hedgeMat = new THREE.MeshStandardMaterial({ color: 0x1b5e20, roughness: 0.9 });
   const topiaryMat = new THREE.MeshStandardMaterial({ color: 0x2e7d32, roughness: 0.85 });
-  const gravelMat = new THREE.MeshStandardMaterial({ color: 0xdfd3b3, roughness: 0.95 });
+  const gravelMat = new THREE.MeshStandardMaterial({
+    color: 0xdfd3b3,
+    roughness: 0.95,
+    side: THREE.DoubleSide,
+    polygonOffset: true,
+    polygonOffsetFactor: -3,
+    polygonOffsetUnits: -3
+  });
   const stoneMat = new THREE.MeshStandardMaterial({ color: 0xcbd5e1, roughness: 0.75 });
   const waterMat = new THREE.MeshStandardMaterial({ color: 0x0ea5e9, roughness: 0.15, metalness: 0.3 });
   const trunkMat = new THREE.MeshStandardMaterial({ color: 0x5c4033, roughness: 0.9 });
@@ -21,16 +28,50 @@ export function createChateauPark(scene, terrain) {
   const treePositions = []; // { x, y, z, scale }
 
   const addHedge = (x, z, w, d, rotY = 0, h = 0.9) => {
-    const y = terrain.getHeight(x, z);
+    const y = terrain.getSurfaceHeight(x, z);
     hedgeBoxes.push({ x, y, z, w, h, d, rotY });
   };
 
+  // Písková cesta dělená po 8m úsecích přesně kopírujících povrch terénu (bez Z-fightingu)
   const addPath = (x, z, w, d, rotY = 0) => {
-    const y = terrain.getHeight(x, z) + 0.08;
-    const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, 0.08, d), gravelMat);
-    mesh.position.set(x, y, z);
-    mesh.rotation.y = rotY;
+    const cos = Math.cos(-rotY);
+    const sin = Math.sin(-rotY);
+    const nx = -sin;
+    const nz = cos;
+    const halfW = w * 0.5;
+    const halfD = d * 0.5;
+    const segCount = Math.max(1, Math.ceil(w / 8));
+    const positions = [];
+    const indices = [];
+
+    for (let i = 0; i <= segCount; i++) {
+      const t = -halfW + (w * i) / segCount;
+      const cx = x + cos * t;
+      const cz = z + sin * t;
+      const lx = cx + nx * halfD;
+      const lz = cz + nz * halfD;
+      const rx = cx - nx * halfD;
+      const rz = cz - nz * halfD;
+      const cy = terrain.getSurfaceHeight(cx, cz);
+      const ly = Math.max(terrain.getSurfaceHeight(lx, lz), cy) + 0.14;
+      const ry = Math.max(terrain.getSurfaceHeight(rx, rz), cy) + 0.14;
+      positions.push(lx, ly, lz, rx, ry, rz);
+
+      if (i < segCount) {
+        const base = i * 2;
+        indices.push(base, base + 1, base + 2);
+        indices.push(base + 1, base + 3, base + 2);
+      }
+    }
+
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+    geo.setIndex(indices);
+    geo.computeVertexNormals();
+
+    const mesh = new THREE.Mesh(geo, gravelMat);
     mesh.receiveShadow = true;
+    mesh.renderOrder = 4;
     group.add(mesh);
   };
 
@@ -94,7 +135,7 @@ export function createChateauPark(scene, terrain) {
     for (const sx of [-1, 1]) {
       for (const sz of [-1, 1]) {
         const tp = localToWorld(c, sx * (p.w * 0.34), sz * (p.d * 0.34), angleGarden);
-        const ty = terrain.getHeight(tp.x, tp.z);
+        const ty = terrain.getSurfaceHeight(tp.x, tp.z);
         const cone = new THREE.Mesh(new THREE.ConeGeometry(0.95, 2.2, 8), topiaryMat);
         cone.position.set(tp.x, ty + 1.1, tp.z);
         cone.castShadow = true;
@@ -105,7 +146,7 @@ export function createChateauPark(scene, terrain) {
 
   // Centrální kašna před zámkem
   const fountainPos = localToWorld(gardenCenter, 28, 15, angleGarden);
-  const fy = terrain.getHeight(fountainPos.x, fountainPos.z);
+  const fy = terrain.getSurfaceHeight(fountainPos.x, fountainPos.z);
   const fRim = new THREE.Mesh(new THREE.CylinderGeometry(5.5, 5.8, 0.7, 24), stoneMat);
   fRim.position.set(fountainPos.x, fy + 0.35, fountainPos.z);
   fRim.receiveShadow = true;
@@ -120,7 +161,7 @@ export function createChateauPark(scene, terrain) {
   // Přesný střed kruhového rondelu z map.geojson (way/31779151): lon=15.8890079, lat=49.0917934
   // =========================================================================
   const rondel = wgs84ToMeters(15.8890079, 49.0917934);
-  const rondelY = terrain.getHeight(rondel.x, rondel.z);
+  const rondelY = terrain.getSurfaceHeight(rondel.x, rondel.z);
 
   // Kruhový rondel (kašna + pískový prstenec přesně na kruhové cestě o poloměru ~11 m)
   const rondelPath = new THREE.Mesh(new THREE.CylinderGeometry(13.5, 13.5, 0.1, 32), gravelMat);
@@ -182,7 +223,7 @@ export function createChateauPark(scene, terrain) {
         const tz = rondel.z + sin * dist + nz * side * 4.8;
         treePositions.push({
           x: tx,
-          y: terrain.getHeight(tx, tz),
+          y: terrain.getSurfaceHeight(tx, tz),
           z: tz,
           scale: 0.85 + ((Math.abs(Math.sin(dist + ray.angle)) * 0.45))
         });

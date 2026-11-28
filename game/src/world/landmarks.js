@@ -2276,7 +2276,14 @@ export function createEbottHill(scene, terrain) {
 export function createNamestiMiru(scene, terrain) {
   const group = new THREE.Group();
 
-  const stonePavingMat = new THREE.MeshStandardMaterial({ color: 0xd6d3d1, roughness: 0.92, side: THREE.DoubleSide });
+  const stonePavingMat = new THREE.MeshStandardMaterial({
+    color: 0xd6d3d1,
+    roughness: 0.92,
+    side: THREE.DoubleSide,
+    polygonOffset: true,
+    polygonOffsetFactor: -2,
+    polygonOffsetUnits: -2
+  });
   const graniteMat = new THREE.MeshStandardMaterial({ color: 0x94a3b8, roughness: 0.78 });
   const waterMat = new THREE.MeshStandardMaterial({ color: 0x0ea5e9, roughness: 0.15, metalness: 0.35 });
   const ochreMat = new THREE.MeshStandardMaterial({ color: 0xf4cf6b, roughness: 0.76 });
@@ -2303,7 +2310,7 @@ export function createNamestiMiru(scene, terrain) {
   shape.closePath();
 
   const plazaCenter = wgs84ToMeters(15.8929, 49.09442);
-  const plazaY = terrain.getHeight(plazaCenter.x, plazaCenter.z) + 0.08;
+  const plazaY = terrain.getSurfaceHeight(plazaCenter.x, plazaCenter.z) + 0.14;
   const plazaGeo = new THREE.ShapeGeometry(shape);
   plazaGeo.rotateX(-Math.PI / 2);
   plazaGeo.translate(0, plazaY, 0);

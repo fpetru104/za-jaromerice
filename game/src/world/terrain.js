@@ -13,6 +13,9 @@ export class TerrainSystem {
     this.enabled = true;
     this.grid = null; // { minX, maxX, minZ, maxZ, cols, rows, heights: Float32Array }
     this.mesh = null;
+    this.meshSize = 0;
+    this.meshSegments = 0;
+    this.meshHeights = null;
   }
 
   /**
@@ -119,6 +122,9 @@ export class TerrainSystem {
     geometry.rotateX(-Math.PI / 2);
 
     this.geometry = geometry;
+    this.meshSize = size;
+    this.meshSegments = segments;
+    this.meshHeights = new Float32Array((segments + 1) * (segments + 1));
     this.updateGeometry();
 
     const material = new THREE.MeshStandardMaterial({
@@ -132,6 +138,43 @@ export class TerrainSystem {
     return this.mesh;
   }
 
+  /**
+   * Vrací přesnou výšku přímo na trojúhelníkové síti terénu v bodě (x, z).
+   * Zabraňuje Z-fightingu a propadávání silnic/parků pod trojúhelníky terénu.
+   */
+  getSurfaceHeight(x, z) {
+    if (!this.enabled) return 0;
+    if (!this.meshHeights || !this.meshSegments || !this.meshSize) {
+      return this.getHeight(x, z);
+    }
+
+    const half = this.meshSize * 0.5;
+    const segs = this.meshSegments;
+    const cellSize = this.meshSize / segs;
+
+    const gx = (x + half) / cellSize;
+    const gz = (z + half) / cellSize;
+    if (gx < 0 || gx >= segs || gz < 0 || gz >= segs) {
+      return this.getHeight(x, z);
+    }
+
+    const ix = Math.floor(gx);
+    const iz = Math.floor(gz);
+    const fx = gx - ix;
+    const fz = gz - iz;
+
+    const stride = segs + 1;
+    const h00 = this.meshHeights[iz * stride + ix];
+    const h10 = this.meshHeights[iz * stride + (ix + 1)];
+    const h01 = this.meshHeights[(iz + 1) * stride + ix];
+    const h11 = this.meshHeights[(iz + 1) * stride + (ix + 1)];
+
+    if (fx + fz <= 1) {
+      return h00 + fx * (h10 - h00) + fz * (h01 - h00);
+    }
+    return h11 + (1 - fx) * (h01 - h11) + (1 - fz) * (h10 - h11);
+  }
+
   updateGeometry() {
     if (!this.geometry) return;
     const pos = this.geometry.attributes.position;
@@ -143,6 +186,9 @@ export class TerrainSystem {
       const z = pos.getZ(i);
       const y = this.getHeight(x, z);
       pos.setY(i, y);
+      if (this.meshHeights) {
+        this.meshHeights[i] = y;
+      }
 
       // Barevné stínování podle výšky (údolí zelenější, kopce světlejší)
       const t = Math.max(0, Math.min(1, y / 28));

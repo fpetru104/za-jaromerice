@@ -6,16 +6,16 @@ import { getFacadeTexture, getRoofTexture, createBuildingLabel } from './texture
 import { loadCuzkOrtofotoTexture, projectToOrtofotoUV } from './cuzkOrtofoto.js';
 
 const ROAD_STYLES = {
-  primary: { width: 9.0, color: 0x334155, yOffset: 0.18 },
-  secondary: { width: 7.5, color: 0x3f4b5b, yOffset: 0.16 },
-  tertiary: { width: 6.5, color: 0x475569, yOffset: 0.14 },
-  residential: { width: 5.2, color: 0x64748b, yOffset: 0.12 },
-  unclassified: { width: 4.8, color: 0x64748b, yOffset: 0.11 },
-  service: { width: 3.6, color: 0x78716c, yOffset: 0.09 },
-  track: { width: 3.0, color: 0x92400e, yOffset: 0.08 },
-  footway: { width: 1.8, color: 0xa8a29e, yOffset: 0.07 },
-  path: { width: 1.6, color: 0xa8a29e, yOffset: 0.07 },
-  cycleway: { width: 2.2, color: 0x9a3412, yOffset: 0.08 }
+  primary: { width: 9.0, color: 0x334155, yOffset: 0.28 },
+  secondary: { width: 7.5, color: 0x3f4b5b, yOffset: 0.26 },
+  tertiary: { width: 6.5, color: 0x475569, yOffset: 0.24 },
+  residential: { width: 5.2, color: 0x64748b, yOffset: 0.22 },
+  unclassified: { width: 4.8, color: 0x64748b, yOffset: 0.21 },
+  service: { width: 3.6, color: 0x78716c, yOffset: 0.19 },
+  track: { width: 3.0, color: 0x92400e, yOffset: 0.18 },
+  footway: { width: 1.8, color: 0xa8a29e, yOffset: 0.16 },
+  path: { width: 1.6, color: 0xa8a29e, yOffset: 0.16 },
+  cycleway: { width: 2.2, color: 0x9a3412, yOffset: 0.18 }
 };
 
 const OSM_COLOR_ALIASES = {
@@ -298,7 +298,7 @@ export async function loadMapWorld(scene, terrain, collisionWorld) {
     } else if (geom.type === 'LineString' && props.waterway) {
       const width = props.waterway === 'river' ? 11.0 : 4.2;
       const pts = geom.coordinates.map(([lon, lat]) => wgs84ToMeters(lon, lat));
-      const ribbon = createRibbonGeometry(pts, width, 0.18, terrain);
+      const ribbon = createRibbonGeometry(pts, width, 0.22, terrain);
       if (ribbon) {
         waterGeoms.push(ribbon);
         waterCount++;
@@ -308,7 +308,7 @@ export async function loadMapWorld(scene, terrain, collisionWorld) {
       if (ring && ring.length >= 4) {
         const pts = ring.slice(0, -1).map(([lon, lat]) => wgs84ToMeters(lon, lat));
         const bounds = computeBounds(pts);
-        const avgY = terrain.getHeight(bounds.centerX, bounds.centerZ) + 0.18;
+        const avgY = terrain.getSurfaceHeight(bounds.centerX, bounds.centerZ) + 0.22;
         const flat = createFlatPolygonGeometry(pts, avgY);
         if (flat) {
           waterGeoms.push(flat);
@@ -320,7 +320,7 @@ export async function loadMapWorld(scene, terrain, collisionWorld) {
       if (ring && ring.length >= 4) {
         const pts = ring.slice(0, -1).map(([lon, lat]) => wgs84ToMeters(lon, lat));
         const bounds = computeBounds(pts);
-        const parkGeo = createTerrainPolygonGeometry(pts, bounds, 0.04, terrain);
+        const parkGeo = createTerrainPolygonGeometry(pts, bounds, 0.08, terrain);
         if (parkGeo) parkGeoms.push(parkGeo);
       }
     }
@@ -399,10 +399,14 @@ export async function loadMapWorld(scene, terrain, collisionWorld) {
     const mat = new THREE.MeshStandardMaterial({
       color: colorHex,
       roughness: 0.92,
-      side: THREE.DoubleSide
+      side: THREE.DoubleSide,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+      polygonOffsetUnits: -2
     });
     const mesh = new THREE.Mesh(merged, mat);
     mesh.receiveShadow = true;
+    mesh.renderOrder = 3;
     scene.add(mesh);
   }
 
@@ -414,10 +418,14 @@ export async function loadMapWorld(scene, terrain, collisionWorld) {
         color: 0x0284c7,
         roughness: 0.2,
         metalness: 0.35,
-        side: THREE.DoubleSide
+        side: THREE.DoubleSide,
+        polygonOffset: true,
+        polygonOffsetFactor: -2,
+        polygonOffsetUnits: -2
       });
       const waterMesh = new THREE.Mesh(mergedWater, waterMat);
       waterMesh.receiveShadow = true;
+      waterMesh.renderOrder = 2;
       scene.add(waterMesh);
     }
   }
@@ -429,10 +437,14 @@ export async function loadMapWorld(scene, terrain, collisionWorld) {
       const parkMat = new THREE.MeshStandardMaterial({
         color: 0x15803d,
         roughness: 0.95,
-        side: THREE.DoubleSide
+        side: THREE.DoubleSide,
+        polygonOffset: true,
+        polygonOffsetFactor: -1,
+        polygonOffsetUnits: -1
       });
       const parkMesh = new THREE.Mesh(mergedParks, parkMat);
       parkMesh.receiveShadow = true;
+      parkMesh.renderOrder = 1;
       scene.add(parkMesh);
     }
   }
@@ -512,10 +524,10 @@ function createTerrainPolygonGeometry(pts, bounds, yOffset, terrain) {
       const cz = (z + z1) * 0.5;
       if (!isPointInPoly2D(cx, cz, pts)) continue;
 
-      const y00 = terrain.getHeight(x, z) + yOffset;
-      const y10 = terrain.getHeight(x1, z) + yOffset;
-      const y11 = terrain.getHeight(x1, z1) + yOffset;
-      const y01 = terrain.getHeight(x, z1) + yOffset;
+      const y00 = terrain.getSurfaceHeight(x, z) + yOffset;
+      const y10 = terrain.getSurfaceHeight(x1, z) + yOffset;
+      const y11 = terrain.getSurfaceHeight(x1, z1) + yOffset;
+      const y01 = terrain.getSurfaceHeight(x, z1) + yOffset;
 
       positions.push(
         x, y00, z,
@@ -866,8 +878,30 @@ function createHippedRoofGeometry(pts, bounds, eaveY, roofHeight) {
   return geo;
 }
 
-function createRibbonGeometry(points, width, yOffset, terrain) {
-  if (points.length < 2) return null;
+function subdividePolyline(points, maxSegLen = 8) {
+  if (points.length < 2) return points;
+  const result = [points[0]];
+  for (let i = 1; i < points.length; i++) {
+    const a = points[i - 1];
+    const b = points[i];
+    const dx = b.x - a.x;
+    const dz = b.z - a.z;
+    const segLen = Math.hypot(dx, dz);
+    if (segLen > maxSegLen) {
+      const steps = Math.ceil(segLen / maxSegLen);
+      for (let s = 1; s < steps; s++) {
+        const t = s / steps;
+        result.push({ x: a.x + dx * t, z: a.z + dz * t });
+      }
+    }
+    result.push(b);
+  }
+  return result;
+}
+
+function createRibbonGeometry(rawPoints, width, yOffset, terrain) {
+  if (rawPoints.length < 2) return null;
+  const points = subdividePolyline(rawPoints, 8);
   const halfW = width / 2;
   const positions = [];
   const uvs = [];
@@ -896,8 +930,9 @@ function createRibbonGeometry(points, width, yOffset, terrain) {
     const rx = p.x - nx * halfW;
     const rz = p.z - nz * halfW;
 
-    const ly = terrain.getHeight(lx, lz) + yOffset;
-    const ry = terrain.getHeight(rx, rz) + yOffset;
+    const cy = terrain.getSurfaceHeight(p.x, p.z);
+    const ly = Math.max(terrain.getSurfaceHeight(lx, lz), cy) + yOffset;
+    const ry = Math.max(terrain.getSurfaceHeight(rx, rz), cy) + yOffset;
 
     positions.push(lx, ly, lz, rx, ry, rz);
     uvs.push(0, dist, 1, dist);
