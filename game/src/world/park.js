@@ -117,12 +117,13 @@ export function createChateauPark(scene, terrain) {
 
   // =========================================================================
   // 2. DOLNÍ ZÁMECKÝ PARK ZA ŘEKOU (centrální rondel + hvězdicová alej)
+  // Přesný střed kruhového rondelu z map.geojson (way/31779151): lon=15.8890079, lat=49.0917934
   // =========================================================================
-  const rondel = wgs84ToMeters(15.8898, 49.09165);
+  const rondel = wgs84ToMeters(15.8890079, 49.0917934);
   const rondelY = terrain.getHeight(rondel.x, rondel.z);
 
-  // Kruhový rondel (kašna + pískový prstenec)
-  const rondelPath = new THREE.Mesh(new THREE.CylinderGeometry(13.5, 13.5, 0.1, 28), gravelMat);
+  // Kruhový rondel (kašna + pískový prstenec přesně na kruhové cestě o poloměru ~11 m)
+  const rondelPath = new THREE.Mesh(new THREE.CylinderGeometry(13.5, 13.5, 0.1, 32), gravelMat);
   rondelPath.position.set(rondel.x, rondelY + 0.08, rondel.z);
   rondelPath.receiveShadow = true;
   group.add(rondelPath);
@@ -135,15 +136,22 @@ export function createChateauPark(scene, terrain) {
   rondelWater.position.set(rondel.x, rondelY + 0.43, rondel.z);
   group.add(rondelWater);
 
-  // 7 paprskových alejí podle letecké mapy (úhel v radiánech, délka v metrech)
+  // 7 paprskových alejí přesně podle geometrie cest ze zámeckého parku v map.geojson:
+  // - way/31779150 (ZSZ k řece a západnímu cípu)
+  // - way/31779149 (SZ k řece a severozápadnímu cípu)
+  // - way/31779148 (S k řece Rokytné naproti zámku)
+  // - way/31779147 (VSV k východní části parku a lávce)
+  // - paprsek JV k obvodové cestě (way/127708360)
+  // - paprsek JJZ k jižní obvodové cestě (way/127708360)
+  // - way/31779146 (ZJZ k jihozápadní obvodové cestě)
   const rays = [
-    { angle: -2.45, len: 105 }, // SZ ke Kaunicově
-    { angle: -1.85, len: 110 }, // SSZ k řece
-    { angle: -1.28, len: 105 }, // SSV k řece
-    { angle: -0.42, len: 120 }, // VSV k východní části parku
-    { angle: 0.85, len: 95 },   // JV k silnici 152
-    { angle: 2.05, len: 95 },   // JZ
-    { angle: 2.82, len: 115 }   // ZSZ ke Kaunicově
+    { angle: -2.731, len: 167 }, // ZSZ k řece / obvodové cestě (way/31779150)
+    { angle: -2.133, len: 123 }, // SZ k severozápadnímu cípu (way/31779149)
+    { angle: -1.390, len: 142 }, // S k řece Rokytné a zámku (way/31779148)
+    { angle: -0.490, len: 135 }, // VSV k východní části parku (way/31779147)
+    { angle: 1.046, len: 123 },  // JV k jihovýchodní obvodové cestě
+    { angle: 1.934, len: 142 },  // JJZ k jižní obvodové cestě
+    { angle: 2.684, len: 109 }   // ZJZ k západní obvodové cestě (way/31779146)
   ];
 
   for (const ray of rays) {
