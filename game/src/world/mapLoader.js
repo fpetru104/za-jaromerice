@@ -1,0 +1,934 @@
+import * as THREE from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { wgs84ToMeters, computeBounds, computeOrientedBounds } from './geo.js';
+import { matchLandmark, createLandmarkModel } from './landmarks.js';
+import { getFacadeTexture, getRoofTexture, createBuildingLabel } from './textures.js';
+import { loadCuzkOrtofotoTexture, projectToOrtofotoUV } from './cuzkOrtofoto.js';
+
+const ROAD_STYLES = {
+  primary: { width: 9.0, color: 0x334155, yOffset: 0.18 },
+  secondary: { width: 7.5, color: 0x3f4b5b, yOffset: 0.16 },
+  tertiary: { width: 6.5, color: 0x475569, yOffset: 0.14 },
+  residential: { width: 5.2, color: 0x64748b, yOffset: 0.12 },
+  unclassified: { width: 4.8, color: 0x64748b, yOffset: 0.11 },
+  service: { width: 3.6, color: 0x78716c, yOffset: 0.09 },
+  track: { width: 3.0, color: 0x92400e, yOffset: 0.08 },
+  footway: { width: 1.8, color: 0xa8a29e, yOffset: 0.07 },
+  path: { width: 1.6, color: 0xa8a29e, yOffset: 0.07 },
+  cycleway: { width: 2.2, color: 0x9a3412, yOffset: 0.08 }
+};
+
+const OSM_COLOR_ALIASES = {
+  ochre: '#e2a83b',
+  terracotta: '#b84528',
+  cream: '#f5ebd6',
+  beige: '#e6d7b9',
+  grey: '#94a3b8',
+  gray: '#94a3b8',
+  brown: '#7c4a2d',
+  red: '#b91c1c',
+  yellow: '#f4cf6b',
+  orange: '#ea580c',
+  white: '#f8fafc',
+  black: '#1e293b',
+  green: '#15803d',
+  blue: '#1d4ed8'
+};
+
+/**
+ * Načte GeoJSON, převede WGS84 na metrickou síť, vytáhne 3D budovy podle OSM tagů
+ * (`building`, `building:colour`, `roof:colour`, `roof:shape`) a napojí ortofoto ČÚZK (WMS) na střechy.
+ */
+export async function loadMapWorld(scene, terrain, collisionWorld) {
+  let geojson = null;
+  let sourceName = 'map.geojson';
+
+  for (const url of [
+    'map.geojson',
+    '/map.geojson',
+    'game/dist/map.geojson',
+    '/game/dist/map.geojson',
+    'game/public/map.geojson',
+    '/game/public/map.geojson',
+    'export.geojson',
+    '/export.geojson'
+  ]) {
+    try {
+      const res = await fetch(url);
+      if (res.ok) {
+        const data = await res.json();
+        if (data?.features?.length) {
+          geojson = data;
+          sourceName = url;
+          break;
+        }
+      }
+    } catch {
+      // Pokračujeme na další URL
+    }
+  }
+
+  if (!geojson) {
+    throw new Error('Nepodařilo se načíst map.geojson ani export.geojson');
+  }
+
+  const wallGeomsByStyle = new Map();
+  const roofGeomsByStyle = new Map();
+  const ortofotoRoofGeoms = [];
+  const roadGeomsByColor = new Map();
+  const roadPaths = [];
+  const waterGeoms = [];
+  const parkGeoms = [];
+  const landmarkGroup = new THREE.Group();
+  const labelGroup = new THREE.Group();
+
+  let buildingCount = 0;
+  let roadCount = 0;
+  let waterCount = 0;
+  let landmarkCount = 0;
+
+  for (const feature of geojson.features) {
+    const props = feature.properties || {};
+    const geom = feature.geometry;
+    if (!geom || !geom.coordinates) continue;
+
+    if (geom.type === 'Polygon' && props.building) {
+      const ring = geom.coordinates[0];
+      if (!ring || ring.length < 4) continue;
+
+      const pts = ring.slice(0, -1).map(([lon, lat]) => wgs84ToMeters(lon, lat));
+      const bounds = computeBounds(pts);
+      const baseY = terrain.getHeight(bounds.centerX, bounds.centerZ);
+
+      const landmarkType = matchLandmark(feature.id, props, {
+        x: bounds.centerX,
+        z: bounds.centerZ
+      });
+
+      // Pro OD Rokytná otevřeme v přízemí průchod pro pěší podchod (way/1249449510) podél hotelu Opera
+      let odRokytaGroundPts = null;
+      if (landmarkType === 'od_rokyta') {
+        const px0 = 5.74;
+        const pz0 = -50.87;
+        const pdx = -8.37 - px0;
+        const pdz = -65.98 - pz0;
+        const plen = Math.hypot(pdx, pdz);
+        const pnx = -pdz / plen;
+        const pnz = pdx / plen;
+        const pd0 = px0 * pnx + pz0 * pnz;
+        const clipped = clipPolygonHalfPlane(pts, pnx, pnz, pd0 + 1.8);
+        if (clipped && clipped.length >= 3) {
+          odRokytaGroundPts = clipped;
+        }
+      }
+
+      // Kolize registrujeme pro všechny budovy (u OD Rokytná podle oříznutého přízemí, aby šlo projít podchodem)
+      const colPts = odRokytaGroundPts || pts;
+      const colBounds = odRokytaGroundPts ? computeBounds(colPts) : bounds;
+      collisionWorld.addBuilding({
+        minX: colBounds.minX,
+        maxX: colBounds.maxX,
+        minZ: colBounds.minZ,
+        maxZ: colBounds.maxZ,
+        points: colPts
+      });
+
+      if (landmarkType) {
+        const obb = computeOrientedBounds(pts);
+        landmarkGroup.add(createLandmarkModel(landmarkType, bounds, baseY, obb));
+        if (props.name) {
+          const cleanName = props.name.replace(/\s*\(ve výstavbě\)/i, '');
+          labelGroup.add(createBuildingLabel(cleanName, obb.centerX, baseY + 34, obb.centerZ));
+        }
+        landmarkCount++;
+        if (
+          landmarkType !== 'zs_breziny' &&
+          landmarkType !== 'k_raji_405' &&
+          landmarkType !== 'radnice' &&
+          landmarkType !== 'stara_zbrojnice' &&
+          landmarkType !== 'od_rokyta' &&
+          landmarkType !== 'hotel_opera'
+        ) {
+          continue;
+        }
+      }
+
+      const area = computePolygonArea(pts);
+      const centerDist = Math.hypot(bounds.centerX, bounds.centerZ);
+      const seed = Math.abs(Math.sin(bounds.centerX * 12.9898 + bounds.centerZ * 78.233) * 43758.5453) % 1;
+
+      const facadeStyle =
+        landmarkType === 'hotel_opera'
+          ? 'hotel_opera'
+          : pickBuildingStyle(props, area, centerDist);
+      const height =
+        landmarkType === 'zs_breziny'
+          ? 12.8
+          : landmarkType === 'k_raji_405'
+            ? 5.8
+            : landmarkType === 'radnice'
+              ? 8.8
+              : landmarkType === 'stara_zbrojnice'
+                ? 6.8
+                : landmarkType === 'od_rokyta'
+                  ? 8.6
+                  : landmarkType === 'hotel_opera'
+                    ? 11.2
+                    : estimateBuildingHeight(props, facadeStyle, area);
+
+      // U ZŠ Otokara Březiny ořízneme severní U-část OSM polygonu, aby nepřečnívala do dvora před historickou fasádu
+      const renderPts =
+        landmarkType === 'zs_breziny'
+          ? clipPolygonMinZ(pts, wgs84ToMeters(15.8898, 49.09434).z)
+          : pts;
+      if (!renderPts || renderPts.length < 3) continue;
+
+      const facadeColor =
+        landmarkType === 'hotel_opera'
+          ? new THREE.Color(0xffffff)
+          : parseOsmColor(
+              props['building:colour'],
+              pickDefaultFacadeColor(facadeStyle, seed)
+            );
+
+      // Obvodové stěny s metrickými UV a barvou fasády (`building:colour` nebo chytrá paleta)
+      const pushWall = (wGeo) => {
+        if (!wGeo) return;
+        applyVertexColor(wGeo, facadeColor);
+        let bucket = wallGeomsByStyle.get(facadeStyle);
+        if (!bucket) {
+          bucket = [];
+          wallGeomsByStyle.set(facadeStyle, bucket);
+        }
+        bucket.push(wGeo);
+      };
+
+      if (odRokytaGroundPts) {
+        // Přízemí s otevřeným podchodem + horní patra nad podchodem
+        pushWall(createBuildingWallGeometry(odRokytaGroundPts, baseY - 0.5, 3.9));
+        pushWall(createBuildingWallGeometry(pts, baseY + 3.4, height + 0.5 - 3.4));
+
+        // Strop podchodu a stropní světla nad cestou way/1249449510
+        const pLen = Math.hypot(-8.37 - 5.74, -65.98 - -50.87);
+        const underpassGroup = new THREE.Group();
+        const ceilingMat = new THREE.MeshStandardMaterial({ color: 0xcbd5e1, roughness: 0.9, side: THREE.DoubleSide });
+        const lampMat = new THREE.MeshBasicMaterial({ color: 0xfef08a });
+        const ceiling = new THREE.Mesh(new THREE.BoxGeometry(5.2, 0.25, pLen + 1.2), ceilingMat);
+        ceiling.position.set((-8.37 + 5.74) / 2 - 1.1, baseY + 3.4, (-65.98 + -50.87) / 2 + 1.0);
+        ceiling.rotation.y = Math.atan2(-8.37 - 5.74, -65.98 - -50.87);
+        underpassGroup.add(ceiling);
+        for (const t of [-0.32, 0, 0.32]) {
+          const lamp = new THREE.Mesh(new THREE.BoxGeometry(1.1, 0.08, 0.35), lampMat);
+          lamp.position.set(0, -0.15, t * pLen);
+          ceiling.add(lamp);
+        }
+        scene.add(underpassGroup);
+      } else {
+        pushWall(createBuildingWallGeometry(renderPts, baseY - 0.5, height + 0.5));
+      }
+
+      // Střecha podle `roof:shape` nebo chytré typologie (bez špičatých artefaktů u L-půdorysů)
+      const roofShape = resolveRoofShape(props, facadeStyle);
+      const rectangularity = area / Math.max(1, bounds.width * bounds.depth);
+      const isComplexShape = pts.length > 8 || rectangularity < 0.62;
+      const roofH = Math.min(3.6, Math.max(1.5, Math.min(bounds.width, bounds.depth) * 0.22));
+      const defaultRoofHex = roofShape === 'flat' ? 0x94a3b8 : 0xb84528;
+      const roofColor = parseOsmColor(props['roof:colour'], defaultRoofHex);
+
+      let roofGeo = null;
+      if (roofShape === 'flat' || isComplexShape) {
+        roofGeo = createFlatPolygonGeometry(renderPts, baseY + height)?.toNonIndexed() || null;
+      } else if (roofShape === 'gabled') {
+        roofGeo = createGabledRoofGeometry(renderPts, bounds, baseY + height, roofH);
+      } else {
+        roofGeo = createHippedRoofGeometry(renderPts, bounds, baseY + height, roofH);
+      }
+
+      if (roofGeo) {
+        const uvCheck = projectToOrtofotoUV(bounds.centerX, bounds.centerZ);
+        if (uvCheck.inside) {
+          // Pro budovy uvnitř ČÚZK ortofoto rozsahu mapujeme světové UV souřadnice
+          const ortoGeo = roofGeo.clone();
+          applyOrtofotoUVs(ortoGeo);
+          applyVertexColor(ortoGeo, new THREE.Color(0xffffff));
+          ortofotoRoofGeoms.push(ortoGeo);
+        }
+
+        // Záložní/přepínatelná procedurální střecha s `roof:colour`
+        applyVertexColor(roofGeo, roofColor);
+        const roofMatKey = roofShape === 'flat' ? 'flat' : 'tile';
+        let rBucket = roofGeomsByStyle.get(roofMatKey);
+        if (!rBucket) {
+          rBucket = [];
+          roofGeomsByStyle.set(roofMatKey, rBucket);
+        }
+        rBucket.push(roofGeo);
+      }
+
+      // Štít s názvem pro pojmenované budovy
+      if (props.name) {
+        labelGroup.add(
+          createBuildingLabel(props.name, bounds.centerX, baseY + height + 6.5, bounds.centerZ)
+        );
+      }
+
+      buildingCount++;
+    } else if (geom.type === 'LineString' && props.highway) {
+      const style = ROAD_STYLES[props.highway] || ROAD_STYLES.residential;
+      const pts = geom.coordinates.map(([lon, lat]) => wgs84ToMeters(lon, lat));
+      const ribbon = createRibbonGeometry(pts, style.width, style.yOffset, terrain);
+      if (ribbon) {
+        let bucket = roadGeomsByColor.get(style.color);
+        if (!bucket) {
+          bucket = [];
+          roadGeomsByColor.set(style.color, bucket);
+        }
+        bucket.push(ribbon);
+        roadCount++;
+      }
+      if (['primary', 'secondary', 'tertiary', 'residential', 'unclassified'].includes(props.highway)) {
+        let totalLen = 0;
+        for (let i = 1; i < pts.length; i++) {
+          totalLen += Math.hypot(pts[i].x - pts[i - 1].x, pts[i].z - pts[i - 1].z);
+        }
+        if (totalLen >= 45) {
+          roadPaths.push(pts);
+        }
+      }
+    } else if (geom.type === 'LineString' && props.waterway) {
+      const width = props.waterway === 'river' ? 11.0 : 4.2;
+      const pts = geom.coordinates.map(([lon, lat]) => wgs84ToMeters(lon, lat));
+      const ribbon = createRibbonGeometry(pts, width, 0.18, terrain);
+      if (ribbon) {
+        waterGeoms.push(ribbon);
+        waterCount++;
+      }
+    } else if (geom.type === 'Polygon' && props.natural === 'water') {
+      const ring = geom.coordinates[0];
+      if (ring && ring.length >= 4) {
+        const pts = ring.slice(0, -1).map(([lon, lat]) => wgs84ToMeters(lon, lat));
+        const bounds = computeBounds(pts);
+        const avgY = terrain.getHeight(bounds.centerX, bounds.centerZ) + 0.18;
+        const flat = createFlatPolygonGeometry(pts, avgY);
+        if (flat) {
+          waterGeoms.push(flat);
+          waterCount++;
+        }
+      }
+    } else if (geom.type === 'Polygon' && props.leisure === 'park') {
+      const ring = geom.coordinates[0];
+      if (ring && ring.length >= 4) {
+        const pts = ring.slice(0, -1).map(([lon, lat]) => wgs84ToMeters(lon, lat));
+        const bounds = computeBounds(pts);
+        const parkGeo = createTerrainPolygonGeometry(pts, bounds, 0.04, terrain);
+        if (parkGeo) parkGeoms.push(parkGeo);
+      }
+    }
+  }
+
+  // Sloučení stěn podle stylu fasády (s vertexColors pro `building:colour`)
+  for (const [style, geoms] of wallGeomsByStyle.entries()) {
+    const merged = mergeGeometries(geoms, false);
+    if (!merged) continue;
+    const mat = new THREE.MeshStandardMaterial({
+      map: getFacadeTexture(style),
+      vertexColors: true,
+      roughness: 0.85,
+      metalness: 0.04,
+      side: THREE.DoubleSide
+    });
+    const mesh = new THREE.Mesh(merged, mat);
+    mesh.castShadow = true;
+    mesh.receiveShadow = true;
+    scene.add(mesh);
+  }
+
+  // Procedurální střechy (podporují `roof:colour` a slouží i pro přepnutí / mimo ortofoto)
+  const proceduralRoofGroup = new THREE.Group();
+  for (const [roofStyle, geoms] of roofGeomsByStyle.entries()) {
+    const merged = mergeGeometries(geoms, false);
+    if (!merged) continue;
+    const mat = new THREE.MeshStandardMaterial({
+      map: getRoofTexture(roofStyle),
+      vertexColors: true,
+      roughness: 0.78,
+      metalness: 0.05,
+      side: THREE.DoubleSide
+    });
+    const mesh = new THREE.Mesh(merged, mat);
+    mesh.castShadow = true;
+    mesh.receiveShadow = true;
+    proceduralRoofGroup.add(mesh);
+  }
+  scene.add(proceduralRoofGroup);
+
+  // Vrstva střech s ČÚZK ortofotem (WMS)
+  const ortofotoRoofGroup = new THREE.Group();
+  ortofotoRoofGroup.visible = false;
+  if (ortofotoRoofGeoms.length > 0) {
+    const mergedOrto = mergeGeometries(ortofotoRoofGeoms, false);
+    if (mergedOrto) {
+      const ortoMat = new THREE.MeshStandardMaterial({
+        color: 0xffffff,
+        roughness: 0.82,
+        metalness: 0.04,
+        side: THREE.DoubleSide
+      });
+      const ortoMesh = new THREE.Mesh(mergedOrto, ortoMat);
+      ortoMesh.position.y = 0.03; // Mírně nad procedurální střechou bez Z-fightingu
+      ortoMesh.castShadow = true;
+      ortoMesh.receiveShadow = true;
+      ortofotoRoofGroup.add(ortoMesh);
+      scene.add(ortofotoRoofGroup);
+
+      // Asynchronně stáhneme ČÚZK WMS ortofoto a aktivujeme vrstvu
+      loadCuzkOrtofotoTexture().then((tex) => {
+        if (tex) {
+          ortoMat.map = tex;
+          ortoMat.needsUpdate = true;
+          ortofotoRoofGroup.visible = true;
+        }
+      });
+    }
+  }
+
+  // Sloučení silnic podle barvy
+  for (const [colorHex, geoms] of roadGeomsByColor.entries()) {
+    const merged = mergeGeometries(geoms, false);
+    if (!merged) continue;
+    const mat = new THREE.MeshStandardMaterial({
+      color: colorHex,
+      roughness: 0.92,
+      side: THREE.DoubleSide
+    });
+    const mesh = new THREE.Mesh(merged, mat);
+    mesh.receiveShadow = true;
+    scene.add(mesh);
+  }
+
+  // Řeka Rokytná a vodní plochy
+  if (waterGeoms.length > 0) {
+    const mergedWater = mergeGeometries(waterGeoms, false);
+    if (mergedWater) {
+      const waterMat = new THREE.MeshStandardMaterial({
+        color: 0x0284c7,
+        roughness: 0.2,
+        metalness: 0.35,
+        side: THREE.DoubleSide
+      });
+      const waterMesh = new THREE.Mesh(mergedWater, waterMat);
+      waterMesh.receiveShadow = true;
+      scene.add(waterMesh);
+    }
+  }
+
+  // Parky
+  if (parkGeoms.length > 0) {
+    const mergedParks = mergeGeometries(parkGeoms, false);
+    if (mergedParks) {
+      const parkMat = new THREE.MeshStandardMaterial({
+        color: 0x15803d,
+        roughness: 0.95,
+        side: THREE.DoubleSide
+      });
+      const parkMesh = new THREE.Mesh(mergedParks, parkMat);
+      parkMesh.receiveShadow = true;
+      scene.add(parkMesh);
+    }
+  }
+
+  scene.add(landmarkGroup);
+  scene.add(labelGroup);
+
+  return {
+    sourceName,
+    buildingCount,
+    roadCount,
+    waterCount,
+    landmarkCount,
+    roadPaths,
+    toggleOrtofotoRoofs: () => {
+      if (ortofotoRoofGroup.children.length === 0) return false;
+      ortofotoRoofGroup.visible = !ortofotoRoofGroup.visible;
+      return ortofotoRoofGroup.visible;
+    }
+  };
+}
+
+function parseOsmColor(raw, fallbackHex) {
+  if (!raw || typeof raw !== 'string') return new THREE.Color(fallbackHex);
+  const cleaned = raw.trim().toLowerCase();
+  const mapped = OSM_COLOR_ALIASES[cleaned] || cleaned;
+  try {
+    return new THREE.Color(mapped);
+  } catch {
+    return new THREE.Color(fallbackHex);
+  }
+}
+
+function applyVertexColor(geo, color) {
+  const count = geo.attributes.position.count;
+  const colors = new Float32Array(count * 3);
+  for (let i = 0; i < count; i++) {
+    colors[i * 3] = color.r;
+    colors[i * 3 + 1] = color.g;
+    colors[i * 3 + 2] = color.b;
+  }
+  geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+}
+
+function applyOrtofotoUVs(geo) {
+  const pos = geo.attributes.position;
+  const uvs = new Float32Array(pos.count * 2);
+  for (let i = 0; i < pos.count; i++) {
+    const { u, v } = projectToOrtofotoUV(pos.getX(i), pos.getZ(i));
+    uvs[i * 2] = u;
+    uvs[i * 2 + 1] = v;
+  }
+  geo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+}
+
+function isPointInPoly2D(x, z, pts) {
+  let inside = false;
+  for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
+    const xi = pts[i].x, zi = pts[i].z;
+    const xj = pts[j].x, zj = pts[j].z;
+    if ((zi > z) !== (zj > z) && x < ((xj - xi) * (z - zi)) / (zj - zi || 1e-9) + xi) {
+      inside = !inside;
+    }
+  }
+  return inside;
+}
+
+function createTerrainPolygonGeometry(pts, bounds, yOffset, terrain) {
+  const step = Math.max(8, Math.min(16, Math.max(bounds.width, bounds.depth) / 24));
+  const positions = [];
+  const uvs = [];
+  for (let x = bounds.minX; x < bounds.maxX; x += step) {
+    const x1 = Math.min(x + step, bounds.maxX);
+    for (let z = bounds.minZ; z < bounds.maxZ; z += step) {
+      const z1 = Math.min(z + step, bounds.maxZ);
+      const cx = (x + x1) * 0.5;
+      const cz = (z + z1) * 0.5;
+      if (!isPointInPoly2D(cx, cz, pts)) continue;
+
+      const y00 = terrain.getHeight(x, z) + yOffset;
+      const y10 = terrain.getHeight(x1, z) + yOffset;
+      const y11 = terrain.getHeight(x1, z1) + yOffset;
+      const y01 = terrain.getHeight(x, z1) + yOffset;
+
+      positions.push(
+        x, y00, z,
+        x1, y10, z,
+        x1, y11, z1,
+        x, y00, z,
+        x1, y11, z1,
+        x, y01, z1
+      );
+      uvs.push(0, 0, 1, 0, 1, 1, 0, 0, 1, 1, 0, 1);
+    }
+  }
+  if (positions.length === 0) {
+    return createFlatPolygonGeometry(pts, terrain.getHeight(bounds.centerX, bounds.centerZ) + yOffset);
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  geo.computeVertexNormals();
+  return geo;
+}
+
+function clipPolygonHalfPlane(pts, nx, nz, minD) {
+  const out = [];
+  for (let i = 0; i < pts.length; i++) {
+    const a = pts[i];
+    const b = pts[(i + 1) % pts.length];
+    const da = a.x * nx + a.z * nz;
+    const db = b.x * nx + b.z * nz;
+    const aIn = da >= minD;
+    const bIn = db >= minD;
+
+    if (aIn && bIn) {
+      out.push(b);
+    } else if (aIn && !bIn) {
+      const t = (minD - da) / (db - da || 1e-9);
+      out.push({ x: a.x + t * (b.x - a.x), z: a.z + t * (b.z - a.z) });
+    } else if (!aIn && bIn) {
+      const t = (minD - da) / (db - da || 1e-9);
+      out.push({ x: a.x + t * (b.x - a.x), z: a.z + t * (b.z - a.z) });
+      out.push(b);
+    }
+  }
+  return out;
+}
+
+function clipPolygonMinZ(pts, minZ) {
+  const out = [];
+  for (let i = 0; i < pts.length; i++) {
+    const a = pts[i];
+    const b = pts[(i + 1) % pts.length];
+    const aIn = a.z >= minZ;
+    const bIn = b.z >= minZ;
+
+    if (aIn && bIn) {
+      out.push(b);
+    } else if (aIn && !bIn) {
+      const t = (minZ - a.z) / (b.z - a.z);
+      out.push({ x: a.x + t * (b.x - a.x), z: minZ });
+    } else if (!aIn && bIn) {
+      const t = (minZ - a.z) / (b.z - a.z);
+      out.push({ x: a.x + t * (b.x - a.x), z: minZ });
+      out.push(b);
+    }
+  }
+  return out;
+}
+
+function computePolygonArea(pts) {
+  let sum = 0;
+  for (let i = 0; i < pts.length; i++) {
+    const a = pts[i];
+    const b = pts[(i + 1) % pts.length];
+    sum += a.x * b.z - b.x * a.z;
+  }
+  return Math.abs(sum) * 0.5;
+}
+
+function estimateBuildingHeight(props, style, area) {
+  if (props.height) {
+    const parsed = parseFloat(String(props.height).replace(',', '.'));
+    if (!Number.isNaN(parsed) && parsed > 1) return parsed;
+  }
+  if (props['building:levels']) {
+    const levels = parseFloat(props['building:levels']);
+    if (!Number.isNaN(levels) && levels > 0) return levels * 3.2;
+  }
+  switch (style) {
+    case 'apartments':
+      return 12.8;
+    case 'industrial':
+      return area > 900 ? 8.2 : 6.8;
+    case 'garage':
+      return 2.8;
+    case 'historic':
+      return 8.8;
+    case 'commercial':
+      return 7.2;
+    default:
+      return area > 160 ? 6.6 : 5.4;
+  }
+}
+
+function pickBuildingStyle(props, area, centerDist) {
+  // 1. Explicitní OSM tagy mají přednost
+  switch (props.building) {
+    case 'apartments':
+      return 'apartments';
+    case 'industrial':
+    case 'warehouse':
+      return 'industrial';
+    case 'garage':
+    case 'garages':
+    case 'shed':
+      return 'garage';
+    case 'commercial':
+    case 'retail':
+      return 'commercial';
+    case 'school':
+    case 'public':
+    case 'civic':
+      return 'historic';
+  }
+
+  // 2. Chytrá pravidla pro české maloměsto podle plochy a vzdálenosti od centra
+  if (area < 55) {
+    return 'garage'; // Drobné objekty na dvorech -> garáže a kůlny
+  }
+  if (area > 450 && centerDist > 340) {
+    return 'industrial'; // Velké obdélníky na okraji -> haly, sklady, supermarkety
+  }
+  if (centerDist < 320 && area >= 80) {
+    return 'historic'; // Řadové městské domy v centru
+  }
+  return 'house'; // Klasický rodinný dům
+}
+
+function pickDefaultFacadeColor(style, seed = 0.5) {
+  const pick = (arr) => arr[Math.floor(seed * arr.length) % arr.length];
+
+  switch (style) {
+    case 'historic':
+      return pick([0xf6d88c, 0xf3e5c8, 0xe2e8f0, 0xf5cba7, 0xf9e79f]);
+    case 'apartments':
+      return pick([0xdbe3ec, 0xe5e7eb, 0xfde68a, 0xd1fae5]);
+    case 'industrial':
+      return pick([0x94a3b8, 0x78716c, 0xa8a29e]);
+    case 'garage':
+      return pick([0xd6d3d1, 0xcbd5e1, 0xe7e5e4]);
+    case 'commercial':
+      return pick([0xfef3c7, 0xfde68a, 0xe0f2fe]);
+    default:
+      return pick([0xf5ebd6, 0xfef9e7, 0xfde2c8, 0xe2ece9, 0xeae4e9, 0xf3d5b5]);
+  }
+}
+
+function resolveRoofShape(props, style) {
+  const rs = (props['roof:shape'] || '').toLowerCase();
+  if (rs === 'flat') return 'flat';
+  if (rs === 'gabled' || rs === 'half-hipped') return 'gabled';
+  if (rs === 'hipped' || rs === 'pyramidal') return 'hipped';
+
+  switch (style) {
+    case 'apartments':
+    case 'industrial':
+    case 'garage':
+      return 'flat';
+    case 'historic':
+    case 'commercial':
+      return 'hipped';
+    default:
+      return 'gabled';
+  }
+}
+
+function createBuildingWallGeometry(pts, baseY, height) {
+  if (pts.length < 3) return null;
+  const positions = [];
+  const uvs = [];
+  const indices = [];
+
+  let vOffset = 0;
+  for (let i = 0; i < pts.length; i++) {
+    const a = pts[i];
+    const b = pts[(i + 1) % pts.length];
+    const edgeLen = Math.hypot(b.x - a.x, b.z - a.z);
+    if (edgeLen < 0.05) continue;
+
+    const baseIdx = positions.length / 3;
+    positions.push(
+      a.x, baseY, a.z,
+      b.x, baseY, b.z,
+      b.x, baseY + height, b.z,
+      a.x, baseY + height, a.z
+    );
+
+    uvs.push(
+      0, 0,
+      edgeLen, 0,
+      edgeLen, height,
+      0, height
+    );
+
+    indices.push(baseIdx, baseIdx + 1, baseIdx + 2);
+    indices.push(baseIdx, baseIdx + 2, baseIdx + 3);
+    vOffset += 4;
+  }
+
+  if (vOffset === 0) return null;
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  geo.setIndex(indices);
+  geo.computeVertexNormals();
+  return geo;
+}
+
+/**
+ * Sedlová střecha (gabled) s hřebenem až ke štítovým hranám.
+ */
+function createGabledRoofGeometry(pts, bounds, eaveY, roofHeight) {
+  if (pts.length < 3) return null;
+  const apexY = eaveY + roofHeight;
+  const cx = bounds.centerX;
+  const cz = bounds.centerZ;
+  const isWideX = bounds.width >= bounds.depth;
+
+  const r1 = isWideX ? { x: bounds.minX + 0.3, z: cz } : { x: cx, z: bounds.minZ + 0.3 };
+  const r2 = isWideX ? { x: bounds.maxX - 0.3, z: cz } : { x: cx, z: bounds.maxZ - 0.3 };
+
+  const pickRidge = (p) => {
+    const d1 = (p.x - r1.x) ** 2 + (p.z - r1.z) ** 2;
+    const d2 = (p.x - r2.x) ** 2 + (p.z - r2.z) ** 2;
+    return d1 <= d2 ? r1 : r2;
+  };
+
+  const positions = [];
+  const uvs = [];
+
+  for (let i = 0; i < pts.length; i++) {
+    const a = pts[i];
+    const b = pts[(i + 1) % pts.length];
+    const ra = pickRidge(a);
+    const rb = pickRidge(b);
+    const edgeLen = Math.hypot(b.x - a.x, b.z - a.z);
+
+    if (ra === rb) {
+      positions.push(a.x, eaveY, a.z, b.x, eaveY, b.z, ra.x, apexY, ra.z);
+      uvs.push(0, 0, edgeLen, 0, edgeLen * 0.5, roofHeight * 1.4);
+    } else {
+      positions.push(
+        a.x, eaveY, a.z,
+        b.x, eaveY, b.z,
+        rb.x, apexY, rb.z,
+        a.x, eaveY, a.z,
+        rb.x, apexY, rb.z,
+        ra.x, apexY, ra.z
+      );
+      uvs.push(
+        0, 0,
+        edgeLen, 0,
+        edgeLen, roofHeight * 1.4,
+        0, 0,
+        edgeLen, roofHeight * 1.4,
+        0, roofHeight * 1.4
+      );
+    }
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  geo.computeVertexNormals();
+  return geo;
+}
+
+/**
+ * Valbová / stanová střecha (hipped) se zkosením ze všech stran.
+ */
+function createHippedRoofGeometry(pts, bounds, eaveY, roofHeight) {
+  if (pts.length < 3) return null;
+
+  const apexY = eaveY + roofHeight;
+  const cx = bounds.centerX;
+  const cz = bounds.centerZ;
+  const isWideX = bounds.width >= bounds.depth;
+  const ratio = isWideX
+    ? bounds.width / Math.max(1, bounds.depth)
+    : bounds.depth / Math.max(1, bounds.width);
+
+  const positions = [];
+  const uvs = [];
+
+  if (ratio > 1.35) {
+    const halfRidge = (isWideX ? bounds.width - bounds.depth * 0.65 : bounds.depth - bounds.width * 0.65) * 0.35;
+    const r1 = isWideX ? { x: cx - halfRidge, z: cz } : { x: cx, z: cz - halfRidge };
+    const r2 = isWideX ? { x: cx + halfRidge, z: cz } : { x: cx, z: cz + halfRidge };
+
+    const pickRidge = (p) => {
+      const d1 = (p.x - r1.x) ** 2 + (p.z - r1.z) ** 2;
+      const d2 = (p.x - r2.x) ** 2 + (p.z - r2.z) ** 2;
+      return d1 <= d2 ? r1 : r2;
+    };
+
+    for (let i = 0; i < pts.length; i++) {
+      const a = pts[i];
+      const b = pts[(i + 1) % pts.length];
+      const ra = pickRidge(a);
+      const rb = pickRidge(b);
+      const edgeLen = Math.hypot(b.x - a.x, b.z - a.z);
+
+      if (ra === rb) {
+        positions.push(a.x, eaveY, a.z, b.x, eaveY, b.z, ra.x, apexY, ra.z);
+        uvs.push(0, 0, edgeLen, 0, edgeLen * 0.5, roofHeight * 1.4);
+      } else {
+        positions.push(
+          a.x, eaveY, a.z,
+          b.x, eaveY, b.z,
+          rb.x, apexY, rb.z,
+          a.x, eaveY, a.z,
+          rb.x, apexY, rb.z,
+          ra.x, apexY, ra.z
+        );
+        uvs.push(
+          0, 0,
+          edgeLen, 0,
+          edgeLen, roofHeight * 1.4,
+          0, 0,
+          edgeLen, roofHeight * 1.4,
+          0, roofHeight * 1.4
+        );
+      }
+    }
+  } else {
+    for (let i = 0; i < pts.length; i++) {
+      const a = pts[i];
+      const b = pts[(i + 1) % pts.length];
+      const edgeLen = Math.hypot(b.x - a.x, b.z - a.z);
+      positions.push(a.x, eaveY, a.z, b.x, eaveY, b.z, cx, apexY, cz);
+      uvs.push(0, 0, edgeLen, 0, edgeLen * 0.5, roofHeight * 1.4);
+    }
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  geo.computeVertexNormals();
+  return geo;
+}
+
+function createRibbonGeometry(points, width, yOffset, terrain) {
+  if (points.length < 2) return null;
+  const halfW = width / 2;
+  const positions = [];
+  const uvs = [];
+  const indices = [];
+
+  let dist = 0;
+  for (let i = 0; i < points.length; i++) {
+    const p = points[i];
+    if (i > 0) {
+      dist += Math.hypot(p.x - points[i - 1].x, p.z - points[i - 1].z);
+    }
+    const prev = points[Math.max(0, i - 1)];
+    const next = points[Math.min(points.length - 1, i + 1)];
+
+    let tx = next.x - prev.x;
+    let tz = next.z - prev.z;
+    const len = Math.hypot(tx, tz) || 1;
+    tx /= len;
+    tz /= len;
+
+    const nx = -tz;
+    const nz = tx;
+
+    const lx = p.x + nx * halfW;
+    const lz = p.z + nz * halfW;
+    const rx = p.x - nx * halfW;
+    const rz = p.z - nz * halfW;
+
+    const ly = terrain.getHeight(lx, lz) + yOffset;
+    const ry = terrain.getHeight(rx, rz) + yOffset;
+
+    positions.push(lx, ly, lz, rx, ry, rz);
+    uvs.push(0, dist, 1, dist);
+
+    if (i < points.length - 1) {
+      const base = i * 2;
+      indices.push(base, base + 1, base + 2);
+      indices.push(base + 1, base + 3, base + 2);
+    }
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  geo.setIndex(indices);
+  geo.computeVertexNormals();
+  return geo;
+}
+
+function createFlatPolygonGeometry(pts, yHeight) {
+  if (pts.length < 3) return null;
+
+  const shape = new THREE.Shape();
+  pts.forEach((p, idx) => {
+    if (idx === 0) shape.moveTo(p.x, -p.z);
+    else shape.lineTo(p.x, -p.z);
+  });
+  shape.closePath();
+
+  const geo = new THREE.ShapeGeometry(shape);
+  geo.rotateX(-Math.PI / 2);
+  geo.translate(0, yHeight, 0);
+  return geo;
+}

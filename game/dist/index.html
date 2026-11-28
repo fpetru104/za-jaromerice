@@ -1,0 +1,74 @@
+<!DOCTYPE html>
+<html lang="cs">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Hrej Jaroměřice – 3D město</title>
+    <script type="module" crossorigin src="./assets/index.js"></script>
+    <link rel="stylesheet" crossorigin href="./assets/index.css">
+  </head>
+  <body>
+    <div id="app"></div>
+
+    <div id="hud">
+      <div class="panel top-left">
+        <h1>Hrej Jaroměřice</h1>
+        <p id="status-text">Načítám map.geojson…</p>
+        <div class="stats">
+          <span id="mode-badge" class="badge">Chůze</span>
+          <span id="speed-text">0 km/h</span>
+          <span id="coords-text">49.0945° N, 15.8905° E</span>
+        </div>
+      </div>
+
+      <div class="panel top-right">
+        <div class="teleport-title">Rychlý přesun</div>
+        <div class="teleport-buttons">
+          <button data-target="namesti">Náměstí Míru</button>
+          <button data-target="zamek">Zámek</button>
+          <button data-target="kostel">Kostel sv. Markéty</button>
+          <button data-target="radnice">Radnice</button>
+          <button data-target="nadrazi">Nádraží</button>
+          <button data-target="ebott">Hora Ebott</button>
+          <button data-target="auto">K autu</button>
+        </div>
+        <div class="teleport-title" style="margin-top: 10px;">Místní části</div>
+        <div class="teleport-buttons">
+          <button data-target="bonov">Boňov</button>
+          <button data-target="ohrazenice">Ohrazenice</button>
+          <button data-target="popovice">Popovice</button>
+          <button data-target="prilozany">Příložany</button>
+          <button data-target="ratiborice">Ratibořice</button>
+          <button data-target="vacenovice">Vacenovice</button>
+        </div>
+        <div class="teleport-title" style="margin-top: 10px;">Okolní obce</div>
+        <div class="teleport-buttons">
+          <button data-target="blatnice">Blatnice</button>
+          <button data-target="bohusice">Bohušice</button>
+          <button data-target="lesunky">Lesůňky</button>
+          <button data-target="lukov">Lukov</button>
+          <button data-target="pristpo">Příštpo</button>
+        </div>
+      </div>
+
+      <div class="panel bottom-left controls-hint">
+        <div><strong>Klikni do scény</strong>: zamknout myš (rozhlížení)</div>
+        <div><strong>W A S D</strong>: pohyb / jízda | <strong>Shift</strong>: sprint / plyn+</div>
+        <div><strong>Mezerník</strong>: skok / brzda | <strong>2× Mezerník</strong>: létání (<strong>C/Ctrl</strong> dolů) | <strong>E</strong>: auto</div>
+        <div><strong>Kolečko myši</strong>: přiblížení kamery | <strong>T</strong>: terén | <strong>O</strong>: ČÚZK ortofoto | <strong>M</strong>: Mapillary ulice</div>
+      </div>
+
+      <button id="interior-btn" class="interior-btn hidden"></button>
+
+      <div id="mapillary-panel" class="panel bottom-right hidden">
+        <div class="mapillary-header">
+          <span>Mapillary – pohled z ulice</span>
+          <button id="mapillary-close" title="Zavřít (M)">×</button>
+        </div>
+        <img id="mapillary-img" alt="Mapillary snímek ulice" />
+        <div id="mapillary-meta"></div>
+      </div>
+    </div>
+
+  </body>
+</html>
