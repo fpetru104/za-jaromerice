@@ -490,6 +490,7 @@ async function init() {
     const stats = await loadMapWorld(scene, terrain, collisionWorld);
     mapStats = stats;
     player.setLandmarkGroup(stats.landmarkGroup);
+    player.setGroundMeshes(stats.roadMeshes);
     trafficSystem = new TrafficSystem(scene, terrain, collisionWorld, stats.roadPaths, cars, 48);
     createChateauPark(scene, terrain, collisionWorld);
     createNamestiMiru(scene, terrain, collisionWorld);

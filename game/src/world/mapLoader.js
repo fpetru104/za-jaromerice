@@ -460,6 +460,7 @@ export async function loadMapWorld(scene, terrain, collisionWorld) {
   }
 
   // Sloučení silnic podle barvy
+  const roadMeshes = [];
   for (const [colorHex, geoms] of roadGeomsByColor.entries()) {
     const merged = mergeGeometries(geoms, false);
     if (!merged) continue;
@@ -475,6 +476,7 @@ export async function loadMapWorld(scene, terrain, collisionWorld) {
     mesh.receiveShadow = true;
     mesh.renderOrder = 3;
     scene.add(mesh);
+    roadMeshes.push(mesh);
   }
 
   // Řeka Rokytná a vodní plochy
@@ -487,12 +489,12 @@ export async function loadMapWorld(scene, terrain, collisionWorld) {
         metalness: 0.35,
         side: THREE.DoubleSide,
         polygonOffset: true,
-        polygonOffsetFactor: -1,
-        polygonOffsetUnits: -1
+        polygonOffsetFactor: -3,
+        polygonOffsetUnits: -3
       });
       const waterMesh = new THREE.Mesh(mergedWater, waterMat);
       waterMesh.receiveShadow = true;
-      waterMesh.renderOrder = 2;
+      waterMesh.renderOrder = 3;
       scene.add(waterMesh);
     }
   }
@@ -526,6 +528,7 @@ export async function loadMapWorld(scene, terrain, collisionWorld) {
     waterCount,
     landmarkCount,
     roadPaths,
+    roadMeshes,
     landmarkGroup,
     toggleOrtofotoRoofs: () => {
       if (ortofotoRoofGroup.children.length === 0) return false;
@@ -605,8 +608,8 @@ function createTerrainPolygonGeometry(pts, bounds, yOffset, terrain) {
     ]);
   }
 
-  const maxEdgeSq = 16 * 16;
-  for (let pass = 0; pass < 7; pass++) {
+  const maxEdgeSq = 4.5 * 4.5;
+  for (let pass = 0; pass < 9; pass++) {
     const nextTris = [];
     let splitAny = false;
     for (const [a, b, c] of tris) {
@@ -1011,7 +1014,7 @@ function subdividePolyline(points, maxSegLen = 8) {
 
 function createRibbonGeometry(rawPoints, width, yOffset, terrain) {
   if (rawPoints.length < 2) return null;
-  const points = subdividePolyline(rawPoints, 8);
+  const points = subdividePolyline(rawPoints, 3.5);
   const halfW = width / 2;
   const positions = [];
   const uvs = [];

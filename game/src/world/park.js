@@ -85,7 +85,7 @@ export function createChateauPark(scene, terrain, collisionWorld = null) {
   });
 
   // Doplnění zeleně (trávníku) do jižního zámeckého nádvoří mezi zahradní křídla i před jejich čela
-  const courtyardGrassGeo = new THREE.PlaneGeometry(90, 56, 14, 10);
+  const courtyardGrassGeo = new THREE.PlaneGeometry(90, 56, 24, 16);
   courtyardGrassGeo.rotateX(-Math.PI / 2);
   const cgPos = courtyardGrassGeo.attributes.position;
   const cgCenter = { x: 125.87, z: 85.97 };
@@ -97,7 +97,7 @@ export function createChateauPark(scene, terrain, collisionWorld = null) {
     const lz = cgPos.getZ(i) + 24.0;
     const wx = cgCenter.x + lx * cgCos + lz * cgSin;
     const wz = cgCenter.z - lx * cgSin + lz * cgCos;
-    cgPos.setXYZ(i, wx, terrain.getSurfaceHeight(wx, wz) + 0.08, wz);
+    cgPos.setXYZ(i, wx, terrain.getSurfaceHeight(wx, wz) + 0.11, wz);
   }
   courtyardGrassGeo.computeVertexNormals();
   const courtyardGrass = new THREE.Mesh(courtyardGrassGeo, parkGrassMat);

@@ -21,6 +21,7 @@ export class PlayerController {
     this.touchMoveX = 0;
     this.touchMoveY = 0;
     this.landmarkGroup = null;
+    this.groundMeshes = null;
     this.cars = null;
     this.raycaster = new THREE.Raycaster();
     this.downDir = new THREE.Vector3(0, -1, 0);
@@ -33,6 +34,19 @@ export class PlayerController {
 
   setLandmarkGroup(group) {
     this.landmarkGroup = group;
+  }
+
+  setGroundMeshes(meshes) {
+    this.groundMeshes = meshes;
+  }
+
+  getRoadSurfaceHeight(x, z, currentY) {
+    if (!this.groundMeshes?.length || this.indoorMode) return -Infinity;
+    this.rayOrigin.set(x, currentY + 1.4, z);
+    this.raycaster.set(this.rayOrigin, this.downDir);
+    this.raycaster.far = 4.0;
+    const hits = this.raycaster.intersectObjects(this.groundMeshes, false);
+    return hits.length > 0 ? hits[0].point.y : -Infinity;
   }
 
   setCars(cars) {
@@ -158,40 +172,51 @@ export class PlayerController {
       headGroup.add(ear);
     }
 
-    // Vlasy (horní klenba + zadní zátylek + boční kotlety, aby nevypadaly jako helma)
+    // Vlasy (horní klenba posunutá dozadu nad čelo + zadní zátylek)
     const hairTop = new THREE.Mesh(
-      new THREE.SphereGeometry(0.182, 20, 14, 0, Math.PI * 2, 0, Math.PI * 0.56),
+      new THREE.SphereGeometry(0.181, 20, 14, 0, Math.PI * 2, 0, Math.PI * 0.48),
       hairMat
     );
-    hairTop.scale.set(0.97, 1.04, 1.01);
-    hairTop.rotation.x = -0.22;
+    hairTop.scale.set(0.97, 1.02, 1.01);
+    hairTop.rotation.x = -0.28;
+    hairTop.position.set(0, 0.02, -0.015);
     headGroup.add(hairTop);
 
     const hairBack = new THREE.Mesh(new THREE.SphereGeometry(0.168, 16, 12), hairMat);
     hairBack.scale.set(0.94, 0.85, 0.72);
-    hairBack.position.set(0, -0.03, -0.065);
+    hairBack.position.set(0, -0.02, -0.065);
     headGroup.add(hairBack);
 
-    // Oči, obočí a nos
-    for (const ex of [-0.062, 0.062]) {
-      const sclera = new THREE.Mesh(new THREE.SphereGeometry(0.025, 10, 8), eyeWhiteMat);
-      sclera.scale.set(1.0, 1.15, 0.6);
-      sclera.position.set(ex, 0.015, 0.156);
+    // Oči, obočí, nos a jemný úsměv
+    for (const ex of [-0.058, 0.058]) {
+      const sclera = new THREE.Mesh(new THREE.SphereGeometry(0.019, 10, 8), eyeWhiteMat);
+      sclera.scale.set(1.0, 1.08, 0.5);
+      sclera.position.set(ex, 0.01, 0.158);
       headGroup.add(sclera);
 
-      const iris = new THREE.Mesh(new THREE.SphereGeometry(0.015, 8, 8), eyeMat);
-      iris.position.set(ex, 0.015, 0.166);
+      const iris = new THREE.Mesh(new THREE.SphereGeometry(0.012, 8, 8), eyeMat);
+      iris.scale.set(1.0, 1.0, 0.6);
+      iris.position.set(ex, 0.01, 0.164);
       headGroup.add(iris);
 
-      const brow = new THREE.Mesh(new THREE.BoxGeometry(0.045, 0.012, 0.015), hairMat);
-      brow.position.set(ex, 0.055, 0.162);
+      const brow = new THREE.Mesh(new THREE.CapsuleGeometry(0.005, 0.032, 4, 6), hairMat);
+      brow.rotation.z = Math.PI / 2;
+      brow.position.set(ex, 0.044, 0.158);
       headGroup.add(brow);
     }
 
-    const nose = new THREE.Mesh(new THREE.ConeGeometry(0.018, 0.042, 8), skinMat);
-    nose.rotation.x = Math.PI / 2;
-    nose.position.set(0, -0.015, 0.175);
+    const nose = new THREE.Mesh(new THREE.SphereGeometry(0.016, 8, 8), skinMat);
+    nose.scale.set(0.85, 1.0, 1.1);
+    nose.position.set(0, -0.018, 0.172);
     headGroup.add(nose);
+
+    const mouth = new THREE.Mesh(
+      new THREE.TorusGeometry(0.024, 0.0045, 6, 10, Math.PI * 0.75),
+      hairMat
+    );
+    mouth.rotation.z = Math.PI * 1.125;
+    mouth.position.set(0, -0.052, 0.156);
+    headGroup.add(mouth);
 
     group.add(headGroup);
 
@@ -263,8 +288,10 @@ export class PlayerController {
       shoeUpper.position.set(0, -0.73, 0.045);
       legPivot.add(shoeUpper);
 
-      const sole = new THREE.Mesh(new THREE.BoxGeometry(0.132, 0.03, 0.23), soleMat);
-      sole.position.set(0, -0.775, 0.045);
+      const sole = new THREE.Mesh(new THREE.CapsuleGeometry(0.068, 0.112, 6, 12), soleMat);
+      sole.rotation.x = Math.PI / 2;
+      sole.scale.set(1.03, 1.03, 0.28);
+      sole.position.set(0, -0.768, 0.045);
       legPivot.add(sole);
 
       return legPivot;
@@ -397,9 +424,10 @@ export class PlayerController {
 
     const carRoofY = this.resolveCarCollisions();
     const terrainYAfter = this.indoorMode ? 0 : this.terrain.getSurfaceHeight(this.position.x, this.position.z);
+    const roadYAfter = this.getRoadSurfaceHeight(this.position.x, this.position.z, this.position.y);
     const customRoofAfter = this.getCustomLandmarkHeight(this.position.x, this.position.z, this.position.y);
     const boxRoofAfter = this.indoorMode ? -Infinity : this.collisionWorld.getRoofHeightAt(this.position.x, this.position.z);
-    const groundY = Math.max(terrainYAfter, boxRoofAfter, customRoofAfter, carRoofY);
+    const groundY = Math.max(terrainYAfter, roadYAfter, boxRoofAfter, customRoofAfter, carRoofY);
 
     if (this.flying) {
       const vSpeed = 14.0 * Math.min(4.2, this.flyBoost);
