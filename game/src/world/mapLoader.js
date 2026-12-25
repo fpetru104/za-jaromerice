@@ -123,14 +123,57 @@ export async function loadMapWorld(scene, terrain, collisionWorld) {
       }
 
       // Kolize registrujeme pro všechny budovy (u OD Rokytná podle oříznutého přízemí, aby šlo projít podchodem)
+      const area = computePolygonArea(pts);
+      const centerDist = Math.hypot(bounds.centerX, bounds.centerZ);
+      const seed = Math.abs(Math.sin(bounds.centerX * 12.9898 + bounds.centerZ * 78.233) * 43758.5453) % 1;
+      const facadeStyle =
+        landmarkType === 'hotel_opera'
+          ? 'hotel_opera'
+          : landmarkType === 'radnice'
+            ? 'radnice'
+            : pickBuildingStyle(props, area, centerDist);
+      const height =
+        landmarkType === 'zs_breziny'
+          ? 12.8
+          : landmarkType === 'k_raji_405'
+            ? 5.8
+            : landmarkType === 'radnice'
+              ? 8.8
+              : landmarkType === 'stara_zbrojnice'
+                ? 6.8
+                : landmarkType === 'od_rokyta'
+                  ? 8.6
+                  : landmarkType === 'hotel_opera'
+                    ? 11.2
+                    : estimateBuildingHeight(props, facadeStyle, area);
+
       const colPts = odRokytaGroundPts || pts;
       const colBounds = odRokytaGroundPts ? computeBounds(colPts) : bounds;
+      const landmarkRoofH =
+        landmarkType === 'kostel'
+          ? 34
+          : landmarkType === 'zamek'
+            ? 19.5
+            : landmarkType === 'nadrazi'
+              ? 11.5
+              : height + 3.2;
+      const isFullCustomLandmark =
+        landmarkType &&
+        landmarkType !== 'zs_breziny' &&
+        landmarkType !== 'k_raji_405' &&
+        landmarkType !== 'radnice' &&
+        landmarkType !== 'stara_zbrojnice' &&
+        landmarkType !== 'od_rokyta' &&
+        landmarkType !== 'hotel_opera';
+
       collisionWorld.addBuilding({
         minX: colBounds.minX,
         maxX: colBounds.maxX,
         minZ: colBounds.minZ,
         maxZ: colBounds.maxZ,
-        points: colPts
+        points: colPts,
+        roofY: baseY + (landmarkType ? landmarkRoofH : height),
+        skipRoofBox: Boolean(isFullCustomLandmark)
       });
 
       if (landmarkType) {
@@ -153,29 +196,6 @@ export async function loadMapWorld(scene, terrain, collisionWorld) {
         }
       }
 
-      const area = computePolygonArea(pts);
-      const centerDist = Math.hypot(bounds.centerX, bounds.centerZ);
-      const seed = Math.abs(Math.sin(bounds.centerX * 12.9898 + bounds.centerZ * 78.233) * 43758.5453) % 1;
-
-      const facadeStyle =
-        landmarkType === 'hotel_opera'
-          ? 'hotel_opera'
-          : pickBuildingStyle(props, area, centerDist);
-      const height =
-        landmarkType === 'zs_breziny'
-          ? 12.8
-          : landmarkType === 'k_raji_405'
-            ? 5.8
-            : landmarkType === 'radnice'
-              ? 8.8
-              : landmarkType === 'stara_zbrojnice'
-                ? 6.8
-                : landmarkType === 'od_rokyta'
-                  ? 8.6
-                  : landmarkType === 'hotel_opera'
-                    ? 11.2
-                    : estimateBuildingHeight(props, facadeStyle, area);
-
       // U ZŠ Otokara Březiny ořízneme severní U-část OSM polygonu, aby nepřečnívala do dvora před historickou fasádu
       const renderPts =
         landmarkType === 'zs_breziny'
@@ -184,7 +204,7 @@ export async function loadMapWorld(scene, terrain, collisionWorld) {
       if (!renderPts || renderPts.length < 3) continue;
 
       const facadeColor =
-        landmarkType === 'hotel_opera'
+        landmarkType === 'hotel_opera' || landmarkType === 'radnice'
           ? new THREE.Color(0xffffff)
           : parseOsmColor(
               props['building:colour'],
@@ -265,8 +285,8 @@ export async function loadMapWorld(scene, terrain, collisionWorld) {
         rBucket.push(roofGeo);
       }
 
-      // Štít s názvem pro pojmenované budovy
-      if (props.name) {
+      // Štít s názvem pro pojmenované budovy (u dominant byl štítek již přidán výše)
+      if (props.name && !landmarkType) {
         labelGroup.add(
           createBuildingLabel(props.name, bounds.centerX, baseY + height + 6.5, bounds.centerZ)
         );
@@ -276,7 +296,8 @@ export async function loadMapWorld(scene, terrain, collisionWorld) {
     } else if (geom.type === 'LineString' && props.highway) {
       const style = ROAD_STYLES[props.highway] || ROAD_STYLES.residential;
       const pts = geom.coordinates.map(([lon, lat]) => wgs84ToMeters(lon, lat));
-      const ribbon = createRibbonGeometry(pts, style.width, style.yOffset, terrain);
+      const bridgeLift = props.bridge === 'yes' ? 0.42 : 0;
+      const ribbon = createRibbonGeometry(pts, style.width, style.yOffset + bridgeLift, terrain);
       if (ribbon) {
         let bucket = roadGeomsByColor.get(style.color);
         if (!bucket) {
@@ -401,8 +422,8 @@ export async function loadMapWorld(scene, terrain, collisionWorld) {
       roughness: 0.92,
       side: THREE.DoubleSide,
       polygonOffset: true,
-      polygonOffsetFactor: -2,
-      polygonOffsetUnits: -2
+      polygonOffsetFactor: -3,
+      polygonOffsetUnits: -3
     });
     const mesh = new THREE.Mesh(merged, mat);
     mesh.receiveShadow = true;
@@ -420,8 +441,8 @@ export async function loadMapWorld(scene, terrain, collisionWorld) {
         metalness: 0.35,
         side: THREE.DoubleSide,
         polygonOffset: true,
-        polygonOffsetFactor: -2,
-        polygonOffsetUnits: -2
+        polygonOffsetFactor: -1,
+        polygonOffsetUnits: -1
       });
       const waterMesh = new THREE.Mesh(mergedWater, waterMat);
       waterMesh.receiveShadow = true;
@@ -459,6 +480,7 @@ export async function loadMapWorld(scene, terrain, collisionWorld) {
     waterCount,
     landmarkCount,
     roadPaths,
+    landmarkGroup,
     toggleOrtofotoRoofs: () => {
       if (ortofotoRoofGroup.children.length === 0) return false;
       ortofotoRoofGroup.visible = !ortofotoRoofGroup.visible;
@@ -513,39 +535,81 @@ function isPointInPoly2D(x, z, pts) {
 }
 
 function createTerrainPolygonGeometry(pts, bounds, yOffset, terrain) {
-  const step = Math.max(8, Math.min(16, Math.max(bounds.width, bounds.depth) / 24));
-  const positions = [];
-  const uvs = [];
-  for (let x = bounds.minX; x < bounds.maxX; x += step) {
-    const x1 = Math.min(x + step, bounds.maxX);
-    for (let z = bounds.minZ; z < bounds.maxZ; z += step) {
-      const z1 = Math.min(z + step, bounds.maxZ);
-      const cx = (x + x1) * 0.5;
-      const cz = (z + z1) * 0.5;
-      if (!isPointInPoly2D(cx, cz, pts)) continue;
+  if (pts.length < 3) return null;
 
-      const y00 = terrain.getSurfaceHeight(x, z) + yOffset;
-      const y10 = terrain.getSurfaceHeight(x1, z) + yOffset;
-      const y11 = terrain.getSurfaceHeight(x1, z1) + yOffset;
-      const y01 = terrain.getSurfaceHeight(x, z1) + yOffset;
+  const shape = new THREE.Shape();
+  pts.forEach((p, idx) => {
+    if (idx === 0) shape.moveTo(p.x, -p.z);
+    else shape.lineTo(p.x, -p.z);
+  });
+  shape.closePath();
 
-      positions.push(
-        x, y00, z,
-        x1, y10, z,
-        x1, y11, z1,
-        x, y00, z,
-        x1, y11, z1,
-        x, y01, z1
-      );
-      uvs.push(0, 0, 1, 0, 1, 1, 0, 0, 1, 1, 0, 1);
+  const baseGeo = new THREE.ShapeGeometry(shape);
+  baseGeo.rotateX(-Math.PI / 2);
+  const nonIdx = baseGeo.toNonIndexed();
+  const srcPos = nonIdx.attributes.position;
+
+  // Rozdělíme trojúhelníky s hranou delší než 16 m tak, aby obrys zůstal 100% přesný podél zdi
+  let tris = [];
+  for (let i = 0; i < srcPos.count; i += 3) {
+    tris.push([
+      { x: srcPos.getX(i), z: srcPos.getZ(i) },
+      { x: srcPos.getX(i + 1), z: srcPos.getZ(i + 1) },
+      { x: srcPos.getX(i + 2), z: srcPos.getZ(i + 2) }
+    ]);
+  }
+
+  const maxEdgeSq = 16 * 16;
+  for (let pass = 0; pass < 7; pass++) {
+    const nextTris = [];
+    let splitAny = false;
+    for (const [a, b, c] of tris) {
+      const dab = (b.x - a.x) ** 2 + (b.z - a.z) ** 2;
+      const dbc = (c.x - b.x) ** 2 + (c.z - b.z) ** 2;
+      const dca = (a.x - c.x) ** 2 + (a.z - c.z) ** 2;
+      const maxD = Math.max(dab, dbc, dca);
+      if (maxD <= maxEdgeSq) {
+        nextTris.push([a, b, c]);
+        continue;
+      }
+      splitAny = true;
+      if (dab >= dbc && dab >= dca) {
+        const m = { x: (a.x + b.x) * 0.5, z: (a.z + b.z) * 0.5 };
+        nextTris.push([a, m, c], [m, b, c]);
+      } else if (dbc >= dab && dbc >= dca) {
+        const m = { x: (b.x + c.x) * 0.5, z: (b.z + c.z) * 0.5 };
+        nextTris.push([a, b, m], [a, m, c]);
+      } else {
+        const m = { x: (c.x + a.x) * 0.5, z: (c.z + a.z) * 0.5 };
+        nextTris.push([a, b, m], [m, b, c]);
+      }
     }
+    tris = nextTris;
+    if (!splitAny) break;
   }
-  if (positions.length === 0) {
-    return createFlatPolygonGeometry(pts, terrain.getHeight(bounds.centerX, bounds.centerZ) + yOffset);
+
+  const positions = new Float32Array(tris.length * 9);
+  const uvs = new Float32Array(tris.length * 6);
+  for (let i = 0; i < tris.length; i++) {
+    const [a, b, c] = tris[i];
+    const ya = terrain.getSurfaceHeight(a.x, a.z) + yOffset;
+    const yb = terrain.getSurfaceHeight(b.x, b.z) + yOffset;
+    const yc = terrain.getSurfaceHeight(c.x, c.z) + yOffset;
+    const pIdx = i * 9;
+    positions[pIdx] = a.x;
+    positions[pIdx + 1] = ya;
+    positions[pIdx + 2] = a.z;
+    positions[pIdx + 3] = b.x;
+    positions[pIdx + 4] = yb;
+    positions[pIdx + 5] = b.z;
+    positions[pIdx + 6] = c.x;
+    positions[pIdx + 7] = yc;
+    positions[pIdx + 8] = c.z;
   }
+
   const geo = new THREE.BufferGeometry();
-  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
-  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  geo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
   geo.computeVertexNormals();
   return geo;
 }
@@ -907,28 +971,53 @@ function createRibbonGeometry(rawPoints, width, yOffset, terrain) {
   const uvs = [];
   const indices = [];
 
+  const getSegNormal = (a, b) => {
+    const dx = b.x - a.x;
+    const dz = b.z - a.z;
+    const len = Math.hypot(dx, dz) || 1;
+    return { tx: dx / len, tz: dz / len, nx: -dz / len, nz: dx / len };
+  };
+
   let dist = 0;
   for (let i = 0; i < points.length; i++) {
     const p = points[i];
     if (i > 0) {
       dist += Math.hypot(p.x - points[i - 1].x, p.z - points[i - 1].z);
     }
-    const prev = points[Math.max(0, i - 1)];
-    const next = points[Math.min(points.length - 1, i + 1)];
 
-    let tx = next.x - prev.x;
-    let tz = next.z - prev.z;
-    const len = Math.hypot(tx, tz) || 1;
-    tx /= len;
-    tz /= len;
+    let nx, nz, miterScale = 1;
+    if (i === 0) {
+      const s = getSegNormal(p, points[1]);
+      nx = s.nx;
+      nz = s.nz;
+    } else if (i === points.length - 1) {
+      const s = getSegNormal(points[i - 1], p);
+      nx = s.nx;
+      nz = s.nz;
+    } else {
+      const s1 = getSegNormal(points[i - 1], p);
+      const s2 = getSegNormal(p, points[i + 1]);
+      let mx = s1.nx + s2.nx;
+      let mz = s1.nz + s2.nz;
+      const mLen = Math.hypot(mx, mz);
+      if (mLen < 1e-4) {
+        nx = s1.nx;
+        nz = s1.nz;
+      } else {
+        mx /= mLen;
+        mz /= mLen;
+        const dot = Math.max(0.55, mx * s1.nx + mz * s1.nz);
+        nx = mx;
+        nz = mz;
+        miterScale = 1 / dot;
+      }
+    }
 
-    const nx = -tz;
-    const nz = tx;
-
-    const lx = p.x + nx * halfW;
-    const lz = p.z + nz * halfW;
-    const rx = p.x - nx * halfW;
-    const rz = p.z - nz * halfW;
+    const offset = halfW * miterScale;
+    const lx = p.x + nx * offset;
+    const lz = p.z + nz * offset;
+    const rx = p.x - nx * offset;
+    const rz = p.z - nz * offset;
 
     const cy = terrain.getSurfaceHeight(p.x, p.z);
     const ly = Math.max(terrain.getSurfaceHeight(lx, lz), cy) + yOffset;
@@ -943,6 +1032,33 @@ function createRibbonGeometry(rawPoints, width, yOffset, terrain) {
       indices.push(base + 1, base + 3, base + 2);
     }
   }
+
+  // Zaoblená zakončení na obou koncích úseku, aby na sebe silnice v křižovatkách a zatáčkách plynule navazovaly bez zářezů
+  const addEndCap = (p, dirX, dirZ) => {
+    const baseIdx = positions.length / 3;
+    const cy = terrain.getSurfaceHeight(p.x, p.z) + yOffset;
+    positions.push(p.x, cy, p.z);
+    uvs.push(0.5, 0);
+
+    const baseAngle = Math.atan2(dirZ, dirX);
+    const capSegs = 8;
+    for (let k = 0; k <= capSegs; k++) {
+      const a = baseAngle - Math.PI / 2 + (k / capSegs) * Math.PI;
+      const vx = p.x + Math.cos(a) * halfW;
+      const vz = p.z + Math.sin(a) * halfW;
+      const vy = Math.max(terrain.getSurfaceHeight(vx, vz), terrain.getSurfaceHeight(p.x, p.z)) + yOffset;
+      positions.push(vx, vy, vz);
+      uvs.push(k / capSegs, 0);
+      if (k > 0) {
+        indices.push(baseIdx, baseIdx + k, baseIdx + k + 1);
+      }
+    }
+  };
+
+  const sStart = getSegNormal(points[0], points[1]);
+  addEndCap(points[0], -sStart.tx, -sStart.tz);
+  const sEnd = getSegNormal(points[points.length - 2], points[points.length - 1]);
+  addEndCap(points[points.length - 1], sEnd.tx, sEnd.tz);
 
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));

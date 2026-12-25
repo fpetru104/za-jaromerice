@@ -4,11 +4,11 @@ import { loadMapWorld } from './world/mapLoader.js';
 import { createChateauPark } from './world/park.js';
 import { createMapillaryLayer } from './world/mapillary.js';
 import { createBuildingLabel } from './world/textures.js';
-import { LANDMARK_LOCATIONS, createEbottHill, createNamestiMiru, createKostelInteriorScene } from './world/landmarks.js';
+import { LANDMARK_LOCATIONS, createEbottHill, createNamestiMiru, createSportovniAreal, createKostelInteriorScene } from './world/landmarks.js';
 import { wgs84ToMeters, metersToWgs84 } from './world/geo.js';
 import { CollisionWorld } from './physics/collision.js';
 import { PlayerController } from './entities/player.js';
-import { CarEntity } from './entities/car.js';
+import { CarEntity, resolveCarCollisions } from './entities/car.js';
 import { TrafficSystem } from './entities/traffic.js';
 
 const appEl = document.getElementById('app');
@@ -27,7 +27,7 @@ const scene = new THREE.Scene();
 scene.background = new THREE.Color(0x87ceeb);
 scene.fog = new THREE.FogExp2(0x9bd3ef, 0.00075);
 
-const camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.5, 3500);
+const camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.25, 3500);
 
 const renderer = new THREE.WebGLRenderer({ antialias: true });
 renderer.setSize(window.innerWidth, window.innerHeight);
@@ -72,6 +72,7 @@ const roomster = new CarEntity(scene, terrain, collisionWorld, {
   heading: Math.PI / 2
 });
 const cars = [car, roomster];
+player.setCars(cars);
 
 // Zaparkovaná pojízdná auta na parkovišti na náměstí Míru
 const PARKING_COLORS = [0xdc2626, 0x2563eb, 0x475569, 0xcbd5e1, 0x16a34a, 0xeab308, 0xf8fafc, 0xf97316];
@@ -264,9 +265,18 @@ function toggleVehicle() {
   return false;
 }
 
-// Tlačítka rychlého přesunu
+// Tlačítka rychlého přesunu + mobilní rozbalovací menu
+const teleportToggleEl = document.getElementById('teleport-toggle');
+const teleportPanelEl = document.getElementById('teleport-panel');
+teleportToggleEl?.addEventListener('click', () => {
+  const isOpen = teleportPanelEl?.classList.toggle('is-open');
+  teleportToggleEl.textContent = isOpen ? 'Přesun ▴' : 'Přesun ▾';
+});
+
 document.querySelectorAll('.teleport-buttons button').forEach((btn) => {
   btn.addEventListener('click', () => {
+    teleportPanelEl?.classList.remove('is-open');
+    if (teleportToggleEl) teleportToggleEl.textContent = 'Přesun ▾';
     const target = btn.dataset.target;
     if (target === 'auto') {
       if (activeCar) return;
@@ -288,18 +298,202 @@ document.querySelectorAll('.teleport-buttons button').forEach((btn) => {
   });
 });
 
+// =========================================================================
+// DOTYKOVÉ OVLÁDÁNÍ PRO MOBILY A TABLETY (joystick, kamera, pinch zoom, akce)
+// =========================================================================
+const joystickEl = document.getElementById('touch-joystick');
+const knobEl = document.getElementById('touch-knob');
+const btnTouchFly = document.getElementById('btn-touch-fly');
+const btnTouchSprint = document.getElementById('btn-touch-sprint');
+const btnTouchDown = document.getElementById('btn-touch-down');
+const btnTouchAction = document.getElementById('btn-touch-action');
+const btnTouchRepair = document.getElementById('btn-touch-repair');
+const btnTouchJump = document.getElementById('btn-touch-jump');
+
+let joyTouchId = null;
+const updateJoystick = (clientX, clientY) => {
+  if (!joystickEl || !knobEl) return;
+  const rect = joystickEl.getBoundingClientRect();
+  const cx = rect.left + rect.width * 0.5;
+  const cy = rect.top + rect.height * 0.5;
+  const maxR = rect.width * 0.38;
+  let dx = clientX - cx;
+  let dy = clientY - cy;
+  const dist = Math.hypot(dx, dy);
+  if (dist > maxR) {
+    dx = (dx / dist) * maxR;
+    dy = (dy / dist) * maxR;
+  }
+  knobEl.style.transform = `translate(${dx}px, ${dy}px)`;
+  const nx = dx / maxR;
+  const ny = -dy / maxR;
+  player.touchMoveX = nx;
+  player.touchMoveY = ny;
+  if (activeCar) {
+    activeCar.touchSteer = -nx;
+    activeCar.touchThrottle = ny;
+  }
+};
+
+const resetJoystick = () => {
+  joyTouchId = null;
+  if (knobEl) knobEl.style.transform = 'translate(0px, 0px)';
+  player.touchMoveX = 0;
+  player.touchMoveY = 0;
+  if (activeCar) {
+    activeCar.touchSteer = 0;
+    activeCar.touchThrottle = 0;
+  }
+};
+
+joystickEl?.addEventListener('touchstart', (e) => {
+  e.preventDefault();
+  if (joyTouchId === null && e.changedTouches.length > 0) {
+    const t = e.changedTouches[0];
+    joyTouchId = t.identifier;
+    updateJoystick(t.clientX, t.clientY);
+  }
+}, { passive: false });
+
+joystickEl?.addEventListener('touchmove', (e) => {
+  e.preventDefault();
+  for (const t of e.changedTouches) {
+    if (t.identifier === joyTouchId) {
+      updateJoystick(t.clientX, t.clientY);
+      break;
+    }
+  }
+}, { passive: false });
+
+joystickEl?.addEventListener('touchend', (e) => {
+  for (const t of e.changedTouches) {
+    if (t.identifier === joyTouchId) resetJoystick();
+  }
+});
+joystickEl?.addEventListener('touchcancel', resetJoystick);
+
+// Otáčení kamery tahem prstu po scéně + pinch-to-zoom dvěma prsty
+let camTouchId = null;
+let lastCamX = 0;
+let lastCamY = 0;
+let lastPinchDist = 0;
+
+renderer.domElement.addEventListener('touchstart', (e) => {
+  if (e.touches.length === 1 && camTouchId === null) {
+    const t = e.touches[0];
+    camTouchId = t.identifier;
+    lastCamX = t.clientX;
+    lastCamY = t.clientY;
+  } else if (e.touches.length === 2) {
+    camTouchId = null;
+    lastPinchDist = Math.hypot(
+      e.touches[0].clientX - e.touches[1].clientX,
+      e.touches[0].clientY - e.touches[1].clientY
+    );
+  }
+}, { passive: true });
+
+renderer.domElement.addEventListener('touchmove', (e) => {
+  if (e.touches.length === 1 && camTouchId !== null) {
+    const t = e.touches[0];
+    if (t.identifier === camTouchId) {
+      cameraYaw -= (t.clientX - lastCamX) * 0.0055;
+      cameraPitch = Math.max(0.08, Math.min(1.35, cameraPitch + (t.clientY - lastCamY) * 0.0045));
+      lastCamX = t.clientX;
+      lastCamY = t.clientY;
+    }
+  } else if (e.touches.length === 2) {
+    const dist = Math.hypot(
+      e.touches[0].clientX - e.touches[1].clientX,
+      e.touches[0].clientY - e.touches[1].clientY
+    );
+    if (lastPinchDist > 0) {
+      cameraDist = Math.max(4, Math.min(45, cameraDist - (dist - lastPinchDist) * 0.08));
+    }
+    lastPinchDist = dist;
+  }
+}, { passive: true });
+
+renderer.domElement.addEventListener('touchend', (e) => {
+  if (e.touches.length === 0) {
+    camTouchId = null;
+    lastPinchDist = 0;
+  }
+});
+
+// Akční tlačítka na mobilu
+const bindHoldKey = (el, code) => {
+  if (!el) return;
+  el.addEventListener('pointerdown', (e) => {
+    e.preventDefault();
+    keys.add(code);
+    el.classList.add('is-active');
+  });
+  const release = () => {
+    keys.delete(code);
+    el.classList.remove('is-active');
+  };
+  el.addEventListener('pointerup', release);
+  el.addEventListener('pointercancel', release);
+  el.addEventListener('pointerleave', release);
+};
+
+bindHoldKey(btnTouchJump, 'Space');
+bindHoldKey(btnTouchDown, 'KeyC');
+
+let touchSprintOn = false;
+btnTouchSprint?.addEventListener('click', () => {
+  touchSprintOn = !touchSprintOn;
+  if (touchSprintOn) keys.add('ShiftLeft');
+  else keys.delete('ShiftLeft');
+  btnTouchSprint.classList.toggle('is-active', touchSprintOn);
+});
+
+btnTouchFly?.addEventListener('click', () => {
+  if (!player.active) return;
+  const flying = player.toggleFly();
+  modeBadgeEl.textContent = flying ? 'Létání' : 'Chůze';
+  btnTouchFly.classList.toggle('is-active', flying);
+  btnTouchDown?.classList.toggle('hidden', !flying);
+});
+
+btnTouchAction?.addEventListener('click', () => {
+  if (inChurchInterior) {
+    exitChurchInterior();
+  } else if (!toggleVehicle() && !activeCar && Math.hypot(player.position.x - kostelPos.x, player.position.z - kostelPos.z) < 26) {
+    enterChurchInterior();
+  }
+  if (activeCar) {
+    btnTouchAction.textContent = 'Vystoupit';
+    btnTouchFly?.classList.add('hidden');
+    btnTouchDown?.classList.add('hidden');
+    btnTouchJump && (btnTouchJump.textContent = 'Brzda');
+  } else {
+    btnTouchAction.textContent = 'Auto [E]';
+    btnTouchFly?.classList.remove('hidden');
+    btnTouchDown?.classList.toggle('hidden', !player.flying);
+    btnTouchJump && (btnTouchJump.textContent = 'Skok');
+  }
+});
+
+btnTouchRepair?.addEventListener('click', () => {
+  activeCar?.repair();
+});
+
 // Inicializace terénu a GeoJSON světa
 async function init() {
   const hasDem = await terrain.loadOptionalDem('/terrain.json');
-  const terrainMesh = terrain.createMesh(12000, 320);
+  const terrainMesh = terrain.createMesh(12000, 480);
   scene.add(terrainMesh);
 
   try {
     const stats = await loadMapWorld(scene, terrain, collisionWorld);
     mapStats = stats;
+    player.setLandmarkGroup(stats.landmarkGroup);
     trafficSystem = new TrafficSystem(scene, terrain, collisionWorld, stats.roadPaths, cars, 48);
-    createChateauPark(scene, terrain);
-    createNamestiMiru(scene, terrain);
+    createChateauPark(scene, terrain, collisionWorld);
+    createNamestiMiru(scene, terrain, collisionWorld);
+    createSportovniAreal(scene, terrain, collisionWorld);
 
     // Zelený kopec Hora Ebott + štítek na vrcholu
     const ebott = createEbottHill(scene, terrain);
@@ -321,6 +515,11 @@ init();
 // Herní smyčka
 const clock = new THREE.Clock();
 
+// Kamera třetí osoby s ochranou proti průniku do budov a terénu (spring-arm kolize)
+const camRaycaster = new THREE.Raycaster();
+const camOriginVec = new THREE.Vector3();
+const camDirVec = new THREE.Vector3();
+
 function animate() {
   requestAnimationFrame(animate);
   const dt = Math.min(0.05, clock.getDelta());
@@ -335,6 +534,7 @@ function animate() {
     cameraDist = Math.min(cameraDist, 13.5);
   }
   if (trafficSystem && !inChurchInterior) trafficSystem.update(dt);
+  if (!inChurchInterior) resolveCarCollisions(cars);
   let activeCarSpeed = 0;
   for (const c of cars) {
     const s = c.update(dt, keys);
@@ -344,11 +544,51 @@ function animate() {
   const activePos = activeCar ? activeCar.position : player.position;
   const activeSpeed = activeCar ? activeCarSpeed : playerSpeed;
 
-  // Kamera třetí osoby
+  // Kamera třetí osoby s kolizí proti stěnám budov a terénu
   const targetY = activePos.y + (activeCar ? 1.6 : 1.7);
-  const camX = activePos.x + Math.sin(cameraYaw) * Math.cos(cameraPitch) * cameraDist;
-  const camY = targetY + Math.sin(cameraPitch) * cameraDist;
-  const camZ = activePos.z + Math.cos(cameraYaw) * Math.cos(cameraPitch) * cameraDist;
+  const dirXCam = Math.sin(cameraYaw) * Math.cos(cameraPitch);
+  const dirYCam = Math.sin(cameraPitch);
+  const dirZCam = Math.cos(cameraYaw) * Math.cos(cameraPitch);
+  let effectiveDist = cameraDist;
+
+  if (!inChurchInterior) {
+    if (mapStats?.landmarkGroup) {
+      camDirVec.set(dirXCam, dirYCam, dirZCam);
+      for (const yOff of [0, -0.35]) {
+        camOriginVec.set(activePos.x, targetY + yOff, activePos.z);
+        camRaycaster.set(camOriginVec, camDirVec);
+        camRaycaster.far = effectiveDist;
+        const lmHits = camRaycaster.intersectObjects(mapStats.landmarkGroup.children, true);
+        if (lmHits.length > 0) {
+          effectiveDist = Math.min(effectiveDist, Math.max(0.25, lmHits[0].distance - 0.38));
+        }
+      }
+    }
+
+    for (let d = 0.25; d <= effectiveDist; d += 0.25) {
+      const sx = activePos.x + dirXCam * d;
+      const sy = targetY + dirYCam * d;
+      const sz = activePos.z + dirZCam * d;
+      const res = collisionWorld.resolveCircle(sx, sz, 0.42, sy);
+      if (res.collided) {
+        effectiveDist = Math.min(effectiveDist, Math.max(0.25, d - 0.35));
+        break;
+      }
+    }
+  }
+
+  if (!activeCar && player?.mesh) {
+    player.mesh.visible = effectiveDist >= 0.55;
+  }
+
+  const camX = activePos.x + dirXCam * effectiveDist;
+  let camY = targetY + dirYCam * effectiveDist;
+  const camZ = activePos.z + dirZCam * effectiveDist;
+
+  if (!inChurchInterior) {
+    const minGroundCamY = terrain.getSurfaceHeight(camX, camZ) + 0.45;
+    if (camY < minGroundCamY) camY = minGroundCamY;
+  }
 
   camera.position.set(camX, camY, camZ);
   camera.lookAt(activePos.x, targetY, activePos.z);
@@ -375,6 +615,13 @@ function animate() {
     }
   }
   speedEl.textContent = `${Math.round(activeSpeed * 3.6)} km/h`;
+  if (btnTouchRepair) {
+    btnTouchRepair.classList.toggle('hidden', !(activeCar && activeCar.health < 99));
+  }
+  if (btnTouchDown && !activeCar) {
+    btnTouchDown.classList.toggle('hidden', !player.flying);
+    btnTouchFly?.classList.toggle('is-active', player.flying);
+  }
   const gps = metersToWgs84(activePos.x, activePos.z);
   coordsEl.textContent = `${gps.lat.toFixed(5)}° N, ${gps.lon.toFixed(5)}° E`;
 

@@ -16,6 +16,18 @@ export class TerrainSystem {
     this.meshSize = 0;
     this.meshSegments = 0;
     this.meshHeights = null;
+    this.bridges = [];
+  }
+
+  /**
+   * Zaregistruje pochozí / pojízdnou plochu mostu nad terénem nebo řekou.
+   */
+  addBridgeSurface({ ax, az, bx, bz, halfWidth, getHeightAtT }) {
+    const dx = bx - ax;
+    const dz = bz - az;
+    const lenSq = dx * dx + dz * dz;
+    if (lenSq < 1e-4) return;
+    this.bridges.push({ ax, az, bx, bz, dx, dz, lenSq, len: Math.sqrt(lenSq), halfWidth, getHeightAtT });
   }
 
   /**
@@ -114,12 +126,38 @@ export class TerrainSystem {
     return h0 * (1 - tz) + h1 * tz;
   }
 
+  _mapAxis(norm, half) {
+    const a = Math.abs(norm);
+    return Math.sign(norm) * (0.18 * a + 0.82 * a * a) * half;
+  }
+
+  _unmapAxis(val, half) {
+    const ratio = Math.min(1, Math.abs(val) / half);
+    const s = (-0.18 + Math.sqrt(0.18 * 0.18 + 4 * 0.82 * ratio)) / (2 * 0.82);
+    return Math.sign(val) * s;
+  }
+
   /**
-   * Vytvoří 3D síť terénu pro zadaný rozsah v metrech.
+   * Vytvoří 3D síť terénu pro zadaný rozsah v metrech (hustší uprostřed města, řidší na okraji).
    */
   createMesh(size = 3600, segments = 128) {
     const geometry = new THREE.PlaneGeometry(size, size, segments, segments);
     geometry.rotateX(-Math.PI / 2);
+
+    const half = size * 0.5;
+    const pos = geometry.attributes.position;
+    const stride = segments + 1;
+    for (let iz = 0; iz <= segments; iz++) {
+      const nz = (iz / segments) * 2 - 1;
+      const wz = this._mapAxis(nz, half);
+      for (let ix = 0; ix <= segments; ix++) {
+        const nx = (ix / segments) * 2 - 1;
+        const wx = this._mapAxis(nx, half);
+        const idx = iz * stride + ix;
+        pos.setX(idx, wx);
+        pos.setZ(idx, wz);
+      }
+    }
 
     this.geometry = geometry;
     this.meshSize = size;
@@ -144,35 +182,53 @@ export class TerrainSystem {
    */
   getSurfaceHeight(x, z) {
     if (!this.enabled) return 0;
+    let surfaceY;
     if (!this.meshHeights || !this.meshSegments || !this.meshSize) {
-      return this.getHeight(x, z);
+      surfaceY = this.getHeight(x, z);
+    } else {
+      const half = this.meshSize * 0.5;
+      const segs = this.meshSegments;
+
+      if (Math.abs(x) >= half || Math.abs(z) >= half) {
+        surfaceY = this.getHeight(x, z);
+      } else {
+        const gx = ((this._unmapAxis(x, half) + 1) * 0.5) * segs;
+        const gz = ((this._unmapAxis(z, half) + 1) * 0.5) * segs;
+        const ix = Math.min(segs - 1, Math.max(0, Math.floor(gx)));
+        const iz = Math.min(segs - 1, Math.max(0, Math.floor(gz)));
+        const fx = gx - ix;
+        const fz = gz - iz;
+
+        const stride = segs + 1;
+        const h00 = this.meshHeights[iz * stride + ix];
+        const h10 = this.meshHeights[iz * stride + (ix + 1)];
+        const h01 = this.meshHeights[(iz + 1) * stride + ix];
+        const h11 = this.meshHeights[(iz + 1) * stride + (ix + 1)];
+
+        if (fx + fz <= 1) {
+          surfaceY = h00 + fx * (h10 - h00) + fz * (h01 - h00);
+        } else {
+          surfaceY = h11 + (1 - fx) * (h01 - h11) + (1 - fz) * (h10 - h11);
+        }
+      }
     }
 
-    const half = this.meshSize * 0.5;
-    const segs = this.meshSegments;
-    const cellSize = this.meshSize / segs;
-
-    const gx = (x + half) / cellSize;
-    const gz = (z + half) / cellSize;
-    if (gx < 0 || gx >= segs || gz < 0 || gz >= segs) {
-      return this.getHeight(x, z);
+    // Kontrola pochozích ploch mostů (hráč i auta pak chodí/jezdí po mostovce)
+    for (let i = 0; i < this.bridges.length; i++) {
+      const br = this.bridges[i];
+      const rx = x - br.ax;
+      const rz = z - br.az;
+      const t = (rx * br.dx + rz * br.dz) / br.lenSq;
+      if (t >= -0.02 && t <= 1.02) {
+        const perpDist = Math.abs(rx * -br.dz + rz * br.dx) / br.len;
+        if (perpDist <= br.halfWidth) {
+          const bh = br.getHeightAtT(Math.max(0, Math.min(1, t)));
+          if (bh > surfaceY) surfaceY = bh;
+        }
+      }
     }
 
-    const ix = Math.floor(gx);
-    const iz = Math.floor(gz);
-    const fx = gx - ix;
-    const fz = gz - iz;
-
-    const stride = segs + 1;
-    const h00 = this.meshHeights[iz * stride + ix];
-    const h10 = this.meshHeights[iz * stride + (ix + 1)];
-    const h01 = this.meshHeights[(iz + 1) * stride + ix];
-    const h11 = this.meshHeights[(iz + 1) * stride + (ix + 1)];
-
-    if (fx + fz <= 1) {
-      return h00 + fx * (h10 - h00) + fz * (h01 - h00);
-    }
-    return h11 + (1 - fx) * (h01 - h11) + (1 - fz) * (h10 - h11);
+    return surfaceY;
   }
 
   updateGeometry() {
@@ -191,7 +247,7 @@ export class TerrainSystem {
       }
 
       // Barevné stínování podle výšky (údolí zelenější, kopce světlejší)
-      const t = Math.max(0, Math.min(1, y / 28));
+      const t = Math.max(0, Math.min(1, y / 75));
       color.setRGB(0.32 + t * 0.14, 0.48 + t * 0.1, 0.26 + t * 0.08);
       colors[i * 3] = color.r;
       colors[i * 3 + 1] = color.g;

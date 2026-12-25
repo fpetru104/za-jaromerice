@@ -2,7 +2,7 @@
 <html lang="cs">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
     <title>Hrej Jaroměřice – 3D město</title>
     <link rel="stylesheet" href="/src/style.css" />
   </head>
@@ -20,7 +20,9 @@
         </div>
       </div>
 
-      <div class="panel top-right">
+      <button id="teleport-toggle" class="teleport-toggle" type="button">Přesun ▾</button>
+
+      <div id="teleport-panel" class="panel top-right">
         <div class="teleport-title">Rychlý přesun</div>
         <div class="teleport-buttons">
           <button data-target="namesti">Náměstí Míru</button>
@@ -66,6 +68,21 @@
         </div>
         <img id="mapillary-img" alt="Mapillary snímek ulice" />
         <div id="mapillary-meta"></div>
+      </div>
+
+      <!-- Dotykové ovládání pro mobily a tablety -->
+      <div id="touch-controls" class="touch-controls">
+        <div id="touch-joystick" class="touch-joystick" aria-label="Pohybový joystick">
+          <div id="touch-knob" class="touch-knob"></div>
+        </div>
+        <div class="touch-actions">
+          <button id="btn-touch-fly" class="touch-btn" type="button">Létání</button>
+          <button id="btn-touch-sprint" class="touch-btn" type="button">Sprint</button>
+          <button id="btn-touch-down" class="touch-btn hidden" type="button">Dolů ↓</button>
+          <button id="btn-touch-action" class="touch-btn touch-btn-accent" type="button">Auto [E]</button>
+          <button id="btn-touch-repair" class="touch-btn hidden" type="button">Opravit</button>
+          <button id="btn-touch-jump" class="touch-btn touch-btn-primary" type="button">Skok</button>
+        </div>
       </div>
     </div>
 

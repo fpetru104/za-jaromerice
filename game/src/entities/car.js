@@ -5,19 +5,39 @@ import * as THREE from 'three';
  */
 export class CarEntity {
   constructor(scene, terrain, collisionWorld, options = {}) {
+    this.scene = scene;
     this.terrain = terrain;
     this.collisionWorld = collisionWorld;
     this.modelType = options.model || 'up';
     this.bodyColor = options.color ?? 0xf8fafc;
+    this.baseColor = new THREE.Color(this.bodyColor);
 
     this.position = new THREE.Vector3(options.x ?? -28, 0, options.z ?? -45);
     this.heading = options.heading ?? 0; // radiány, 0 = -Z
     this.speed = 0; // m/s
+    this.trafficSpeed = 0;
     this.steerAngle = 0;
-    this.radius = 1.65;
+    this.touchSteer = 0;
+    this.touchThrottle = 0;
+    this.radius = 1.55;
     this.occupied = false;
 
+    // Fyzika nárazů a poškození
+    this.impactVx = 0;
+    this.impactVz = 0;
+    this.angularVel = 0;
+    this.stunTimer = 0;
+    this.health = 100;
+    this.damageLevel = 0;
+    this.smokeTimer = 0;
+    this.smokeParticles = [];
+
     this.wheels = [];
+    this.bodyMesh = null;
+    this.bodyMat = null;
+    this.lightMat = null;
+    this.tailMat = null;
+
     this.mesh =
       this.modelType === 'roomster'
         ? this.createRoomsterMesh(this.bodyColor)
@@ -28,123 +48,151 @@ export class CarEntity {
 
   createRoomsterMesh(colorHex = 0xf8fafc) {
     const group = new THREE.Group();
-    const whiteMat = new THREE.MeshStandardMaterial({ color: colorHex, roughness: 0.25, metalness: 0.15 });
-    const glassMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.12, metalness: 0.6 });
+    const bodyMat = new THREE.MeshStandardMaterial({ color: colorHex, roughness: 0.25, metalness: 0.18 });
+    const glassMat = new THREE.MeshStandardMaterial({ color: 0x162436, roughness: 0.08, metalness: 0.78 });
     const trimMat = new THREE.MeshStandardMaterial({ color: 0x111827, roughness: 0.65 });
     const chromeMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.2, metalness: 0.85 });
     const rimMat = new THREE.MeshStandardMaterial({ color: 0xcbd5e1, roughness: 0.3, metalness: 0.75 });
     const tireMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.85 });
-    const lightMat = new THREE.MeshStandardMaterial({ color: 0xfef08a, emissive: 0xfef08a, emissiveIntensity: 0.6 });
-    const tailMat = new THREE.MeshStandardMaterial({ color: 0xdc2626, emissive: 0x991b1b, emissiveIntensity: 0.4 });
+    const lightMat = new THREE.MeshStandardMaterial({ color: 0xfef08a, emissive: 0xfef08a, emissiveIntensity: 0.85 });
+    const amberMat = new THREE.MeshStandardMaterial({ color: 0xf59e0b, emissive: 0xd97706, emissiveIntensity: 0.4 });
+    const tailMat = new THREE.MeshStandardMaterial({ color: 0xef4444, emissive: 0xb91c1c, emissiveIntensity: 0.65 });
     const plateMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.4 });
 
-    // Spodní karoserie Škoda Roomster (delší 4.22 m) + šikmá přední kapota
-    const lower = new THREE.Mesh(new THREE.BoxGeometry(1.7, 0.66, 4.22), whiteMat);
-    lower.position.set(0, 0.56, 0);
-    group.add(lower);
+    // Zaoblená karoserie Škoda Roomster (4.22 m) pomocí ExtrudeGeometry se zkosenými hranami
+    const shape = new THREE.Shape();
+    shape.moveTo(-1.98, 0.28);
+    shape.quadraticCurveTo(-2.08, 0.42, -2.06, 0.66);
+    shape.quadraticCurveTo(-2.04, 0.84, -1.78, 0.90);
+    shape.lineTo(-1.12, 1.02);
+    shape.quadraticCurveTo(-0.88, 1.38, -0.52, 1.50);
+    shape.lineTo(1.52, 1.52);
+    shape.quadraticCurveTo(1.82, 1.50, 1.94, 1.18);
+    shape.lineTo(2.04, 0.62);
+    shape.quadraticCurveTo(2.08, 0.36, 1.95, 0.28);
+    shape.closePath();
 
-    const hood = new THREE.Mesh(new THREE.BoxGeometry(1.62, 0.22, 1.15), whiteMat);
-    hood.position.set(0, 0.88, -1.48);
-    hood.rotation.x = 0.16;
-    group.add(hood);
+    const bodyW = 1.44;
+    const bodyGeo = new THREE.ExtrudeGeometry(shape, {
+      depth: bodyW,
+      bevelEnabled: true,
+      bevelThickness: 0.14,
+      bevelSize: 0.1,
+      bevelSegments: 4,
+      curveSegments: 12
+    });
+    bodyGeo.translate(0, 0, -bodyW / 2);
+    bodyGeo.rotateY(-Math.PI / 2);
+    const bodyMesh = new THREE.Mesh(bodyGeo, bodyMat);
+    this.bodyMesh = bodyMesh;
+    this.bodyMat = bodyMat;
+    this.lightMat = lightMat;
+    this.tailMat = tailMat;
+    group.add(bodyMesh);
 
-    // Vyšší zadní MPV kabina (odlišná silueta oproti VW up!)
-    const cabin = new THREE.Mesh(new THREE.BoxGeometry(1.56, 0.74, 2.75), whiteMat);
-    cabin.position.set(0, 1.26, 0.48);
-    group.add(cabin);
-
-    // Černé A-sloupky a skloněné čelní sklo ("kokpit" Roomsteru)
-    const windshield = new THREE.Mesh(new THREE.BoxGeometry(1.48, 0.6, 0.12), glassMat);
-    windshield.position.set(0, 1.18, -0.92);
-    windshield.rotation.x = 0.52;
+    // Zaoblené čelní sklo a boční okna (vysazená před povrch karoserie, aby nezanikala)
+    const windshield = new THREE.Mesh(new THREE.BoxGeometry(1.38, 0.56, 0.08), glassMat);
+    windshield.position.set(0, 1.29, -0.90);
+    windshield.rotation.x = 0.66;
     group.add(windshield);
 
-    for (const side of [-0.74, 0.74]) {
-      const aPillar = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.62, 0.14), trimMat);
-      aPillar.position.set(side, 1.19, -0.91);
-      aPillar.rotation.x = 0.52;
-      group.add(aPillar);
-
-      // Zpětná zrcátka v barvě vozu
-      const mirror = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.12, 0.14), whiteMat);
-      mirror.position.set(side * 1.18, 0.96, -0.68);
+    for (const side of [-0.85, 0.85]) {
+      const sign = Math.sign(side);
+      const mirror = new THREE.Mesh(new THREE.CapsuleGeometry(0.045, 0.1, 4, 8), bodyMat);
+      mirror.rotation.z = Math.PI / 2;
+      mirror.position.set(sign * 0.94, 0.98, -0.68);
       group.add(mirror);
 
-      // Černá boční ochranná lišta po délce dveří
-      const sideStrip = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.08, 2.95), trimMat);
-      sideStrip.position.set(side * 1.15, 0.48, 0.1);
+      const sideStrip = new THREE.Mesh(new THREE.CapsuleGeometry(0.025, 2.7, 4, 8), trimMat);
+      sideStrip.rotation.x = Math.PI / 2;
+      sideStrip.position.set(sign * 0.88, 0.48, 0.05);
       group.add(sideStrip);
 
-      // Stupňovitá boční okna: nižší přední + vysoké panoramatické zadní okno MPV
-      const fWin = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.44, 0.88), glassMat);
-      fWin.position.set(side * 1.05, 1.16, -0.22);
+      // Rám bočního prosklení + přední a zadní sklo
+      const winFrame = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.46, 2.38), trimMat);
+      winFrame.position.set(side, 1.25, 0.52);
+      group.add(winFrame);
+
+      const fWin = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.39, 0.86), glassMat);
+      fWin.position.set(side + sign * 0.015, 1.24, -0.20);
       group.add(fWin);
 
-      const rWin = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.62, 1.38), glassMat);
-      rWin.position.set(side * 1.05, 1.26, 1.08);
+      const rWin = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.42, 1.32), glassMat);
+      rWin.position.set(side + sign * 0.015, 1.26, 0.98);
       group.add(rWin);
     }
 
-    // Zadní okno (bílé víko kufru, ne celoskleněné jako u VW up!)
-    const rearGlass = new THREE.Mesh(new THREE.BoxGeometry(1.26, 0.48, 0.08), glassMat);
-    rearGlass.position.set(0, 1.28, 1.86);
+    const rearGlass = new THREE.Mesh(new THREE.BoxGeometry(1.28, 0.44, 0.08), glassMat);
+    rearGlass.position.set(0, 1.30, 2.02);
+    rearGlass.rotation.x = -0.18;
     group.add(rearGlass);
 
-    // Maska chladiče Škoda s chromovaným rámečkem + SPZ + spodní mřížka
-    const grilleFrame = new THREE.Mesh(new THREE.BoxGeometry(0.76, 0.34, 0.08), chromeMat);
-    grilleFrame.position.set(0, 0.72, -2.1);
+    // Maska chladiče Škoda s chromovaným rámečkem + SPZ
+    const grilleFrame = new THREE.Mesh(new THREE.CapsuleGeometry(0.14, 0.48, 4, 10), chromeMat);
+    grilleFrame.rotation.z = Math.PI / 2;
+    grilleFrame.position.set(0, 0.68, -2.18);
     group.add(grilleFrame);
 
-    const grilleInner = new THREE.Mesh(new THREE.BoxGeometry(0.66, 0.26, 0.1), trimMat);
-    grilleInner.position.set(0, 0.72, -2.1);
+    const grilleInner = new THREE.Mesh(new THREE.CapsuleGeometry(0.11, 0.44, 4, 10), trimMat);
+    grilleInner.rotation.z = Math.PI / 2;
+    grilleInner.position.set(0, 0.68, -2.20);
     group.add(grilleInner);
 
-    const lowerGrille = new THREE.Mesh(new THREE.BoxGeometry(1.36, 0.18, 0.08), trimMat);
-    lowerGrille.position.set(0, 0.36, -2.1);
-    group.add(lowerGrille);
-
-    const plate = new THREE.Mesh(new THREE.BoxGeometry(0.52, 0.14, 0.06), plateMat);
-    plate.position.set(0, 0.48, -2.12);
+    const plate = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.13, 0.05), plateMat);
+    plate.position.set(0, 0.44, -2.19);
     group.add(plate);
 
-    // Černé podélné střešní nosiče (hagusy) + přední anténa
-    for (const side of [-0.56, 0.56]) {
-      const rail = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.11, 2.2), trimMat);
-      rail.position.set(side, 1.68, 0.52);
+    // Podélné střešní nosiče (hagusy) + anténa
+    for (const side of [-0.54, 0.54]) {
+      const rail = new THREE.Mesh(new THREE.CapsuleGeometry(0.035, 2.0, 4, 8), trimMat);
+      rail.rotation.x = Math.PI / 2;
+      rail.position.set(side, 1.66, 0.48);
       group.add(rail);
     }
-    const antenna = new THREE.Mesh(new THREE.CylinderGeometry(0.015, 0.02, 0.26, 6), trimMat);
-    antenna.position.set(0, 1.72, -0.55);
+    const antenna = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.02, 0.25, 8), trimMat);
+    antenna.position.set(0, 1.74, -0.45);
     antenna.rotation.x = -0.35;
     group.add(antenna);
 
-    // Světlomety a zadní světla
+    // Přední světlomety (pouzdro + svítící čočka + blinkr) a zadní světla
     for (const side of [-0.62, 0.62]) {
-      const hl = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.2, 0.09), lightMat);
-      hl.position.set(side, 0.72, -2.09);
+      const sign = Math.sign(side);
+      const hlHousing = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.18, 0.10), trimMat);
+      hlHousing.position.set(side, 0.70, -2.14);
+      group.add(hlHousing);
+
+      const hl = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.13, 0.08), lightMat);
+      hl.position.set(side - sign * 0.03, 0.70, -2.17);
       group.add(hl);
 
-      const tl = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.48, 0.09), tailMat);
-      tl.position.set(side * 1.06, 0.86, 2.1);
+      const blinker = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.13, 0.08), amberMat);
+      blinker.position.set(side + sign * 0.11, 0.70, -2.16);
+      group.add(blinker);
+
+      const tl = new THREE.Mesh(new THREE.CapsuleGeometry(0.08, 0.34, 4, 8), tailMat);
+      tl.position.set(side * 1.15, 0.88, 2.09);
       group.add(tl);
     }
 
-    // 4 kola (přední se natáčejí)
-    const tireGeo = new THREE.CylinderGeometry(0.34, 0.34, 0.22, 16);
+    // 4 kola s detailnějšími pneumatikami a disky
+    const tireGeo = new THREE.CylinderGeometry(0.34, 0.34, 0.22, 20);
     tireGeo.rotateZ(Math.PI / 2);
-    const rimGeo = new THREE.CylinderGeometry(0.21, 0.21, 0.24, 12);
+    const rimGeo = new THREE.CylinderGeometry(0.21, 0.21, 0.24, 16);
     rimGeo.rotateZ(Math.PI / 2);
+    const hubGeo = new THREE.CylinderGeometry(0.07, 0.07, 0.26, 12);
+    hubGeo.rotateZ(Math.PI / 2);
 
     for (const [wx, wy, wz] of [
-      [-0.85, 0.34, -1.32],
-      [0.85, 0.34, -1.32],
-      [-0.85, 0.34, 1.32],
-      [0.85, 0.34, 1.32]
+      [-0.84, 0.34, -1.32],
+      [0.84, 0.34, -1.32],
+      [-0.84, 0.34, 1.32],
+      [0.84, 0.34, 1.32]
     ]) {
       const wGroup = new THREE.Group();
       wGroup.position.set(wx, wy, wz);
       wGroup.add(new THREE.Mesh(tireGeo, tireMat));
       wGroup.add(new THREE.Mesh(rimGeo, rimMat));
+      wGroup.add(new THREE.Mesh(hubGeo, trimMat));
       group.add(wGroup);
       this.wheels.push(wGroup);
     }
@@ -162,93 +210,142 @@ export class CarEntity {
   createCarMesh(colorHex = 0xf8fafc) {
     const group = new THREE.Group();
 
-    const bodyMat = new THREE.MeshStandardMaterial({ color: colorHex, roughness: 0.28, metalness: 0.15 });
-    const glassMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.15, metalness: 0.55 });
+    const bodyMat = new THREE.MeshStandardMaterial({ color: colorHex, roughness: 0.26, metalness: 0.18 });
+    const glassMat = new THREE.MeshStandardMaterial({ color: 0x162436, roughness: 0.08, metalness: 0.78 });
     const trimMat = new THREE.MeshStandardMaterial({ color: 0x111827, roughness: 0.7 });
     const rimMat = new THREE.MeshStandardMaterial({ color: 0xcbd5e1, roughness: 0.3, metalness: 0.75 });
     const wheelMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.85 });
     const lightMat = new THREE.MeshStandardMaterial({
       color: 0xfef08a,
       emissive: 0xfef08a,
-      emissiveIntensity: 0.6
+      emissiveIntensity: 0.85
     });
-    const tailMat = new THREE.MeshStandardMaterial({
-      color: 0xdc2626,
-      emissive: 0x991b1b,
+    const amberMat = new THREE.MeshStandardMaterial({
+      color: 0xf59e0b,
+      emissive: 0xd97706,
       emissiveIntensity: 0.4
     });
+    const tailMat = new THREE.MeshStandardMaterial({
+      color: 0xef4444,
+      emissive: 0xb91c1c,
+      emissiveIntensity: 0.65
+    });
 
-    // Bílý třídveřový VW up! (kompaktní městský hatchback 3.55 m)
-    const lowerBody = new THREE.Mesh(new THREE.BoxGeometry(1.66, 0.62, 3.52), bodyMat);
-    lowerBody.position.set(0, 0.54, 0);
-    group.add(lowerBody);
+    // Zaoblený třídveřový VW up! (3.55 m) pomocí ExtrudeGeometry se zkosenými hranami
+    const shape = new THREE.Shape();
+    shape.moveTo(-1.66, 0.26);
+    shape.quadraticCurveTo(-1.76, 0.40, -1.73, 0.64);
+    shape.quadraticCurveTo(-1.68, 0.82, -1.42, 0.88);
+    shape.lineTo(-0.98, 0.96);
+    shape.quadraticCurveTo(-0.74, 1.32, -0.36, 1.40);
+    shape.lineTo(1.24, 1.40);
+    shape.quadraticCurveTo(1.48, 1.38, 1.56, 1.02);
+    shape.lineTo(1.66, 0.56);
+    shape.quadraticCurveTo(1.70, 0.34, 1.58, 0.26);
+    shape.closePath();
 
-    // Kabina (střecha + sloupky protažené až k zádi)
-    const cabin = new THREE.Mesh(new THREE.BoxGeometry(1.52, 0.58, 2.25), bodyMat);
-    cabin.position.set(0, 1.12, 0.34);
-    group.add(cabin);
+    const bodyW = 1.42;
+    const bodyGeo = new THREE.ExtrudeGeometry(shape, {
+      depth: bodyW,
+      bevelEnabled: true,
+      bevelThickness: 0.14,
+      bevelSize: 0.1,
+      bevelSegments: 4,
+      curveSegments: 12
+    });
+    bodyGeo.translate(0, 0, -bodyW / 2);
+    bodyGeo.rotateY(-Math.PI / 2);
+    const bodyMesh = new THREE.Mesh(bodyGeo, bodyMat);
+    this.bodyMesh = bodyMesh;
+    this.bodyMat = bodyMat;
+    this.lightMat = lightMat;
+    this.tailMat = tailMat;
+    group.add(bodyMesh);
 
-    // Čelní sklo (mírně skloněné)
-    const windshield = new THREE.Mesh(new THREE.BoxGeometry(1.42, 0.54, 0.12), glassMat);
-    windshield.position.set(0, 1.1, -0.78);
-    windshield.rotation.x = 0.42;
+    // Skloněné čelní sklo (vysazené před povrch karoserie)
+    const windshield = new THREE.Mesh(new THREE.BoxGeometry(1.34, 0.54, 0.08), glassMat);
+    windshield.position.set(0, 1.22, -0.78);
+    windshield.rotation.x = 0.62;
     group.add(windshield);
 
-    // Třídveřová boční okna (velké přední + zadní okénko s černým B-sloupkem)
-    for (const side of [-0.77, 0.77]) {
-      const frontWin = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.44, 0.92), glassMat);
-      frontWin.position.set(side, 1.12, -0.05);
+    // Boční okna + černé rámy + zrcátka
+    for (const side of [-0.84, 0.84]) {
+      const sign = Math.sign(side);
+      const mirror = new THREE.Mesh(new THREE.CapsuleGeometry(0.04, 0.09, 4, 8), bodyMat);
+      mirror.rotation.z = Math.PI / 2;
+      mirror.position.set(sign * 0.93, 0.92, -0.58);
+      group.add(mirror);
+
+      const winFrame = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.42, 1.66), trimMat);
+      winFrame.position.set(side, 1.18, 0.36);
+      group.add(winFrame);
+
+      const frontWin = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.36, 0.82), glassMat);
+      frontWin.position.set(side + sign * 0.015, 1.18, -0.05);
       group.add(frontWin);
 
-      const rearWin = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.42, 0.72), glassMat);
-      rearWin.position.set(side, 1.13, 0.92);
+      const rearWin = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.34, 0.64), glassMat);
+      rearWin.position.set(side + sign * 0.015, 1.18, 0.82);
       group.add(rearWin);
     }
 
-    // Černé skleněné víko kufru + zadní světla
-    const rearGlass = new THREE.Mesh(new THREE.BoxGeometry(1.38, 0.52, 0.08), glassMat);
-    rearGlass.position.set(0, 1.1, 1.46);
+    // Skleněné víko kufru + zadní světla
+    const rearGlass = new THREE.Mesh(new THREE.BoxGeometry(1.28, 0.44, 0.08), glassMat);
+    rearGlass.position.set(0, 1.16, 1.65);
+    rearGlass.rotation.x = -0.22;
     group.add(rearGlass);
 
     for (const side of [-0.66, 0.66]) {
-      const tl = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.34, 0.08), tailMat);
-      tl.position.set(side, 0.74, 1.75);
+      const tl = new THREE.Mesh(new THREE.CapsuleGeometry(0.08, 0.24, 4, 8), tailMat);
+      tl.position.set(side, 0.78, 1.72);
       group.add(tl);
     }
 
-    // Typický černý úsměv v předním nárazníku + znak VW + světlomety
-    const bumperTrim = new THREE.Mesh(new THREE.BoxGeometry(1.42, 0.24, 0.08), trimMat);
-    bumperTrim.position.set(0, 0.38, -1.75);
+    // Typický černý úsměv v nárazníku + znak VW + detailní světlomety s blinkry
+    const bumperTrim = new THREE.Mesh(new THREE.CapsuleGeometry(0.09, 1.1, 4, 8), trimMat);
+    bumperTrim.rotation.z = Math.PI / 2;
+    bumperTrim.position.set(0, 0.38, -1.82);
     group.add(bumperTrim);
 
-    const vwBadge = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.11, 0.06, 14), rimMat);
+    const vwBadge = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.11, 0.06, 16), rimMat);
     vwBadge.rotation.x = Math.PI / 2;
-    vwBadge.position.set(0, 0.68, -1.76);
+    vwBadge.position.set(0, 0.70, -1.84);
     group.add(vwBadge);
 
     for (const side of [-0.58, 0.58]) {
-      const hl = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.18, 0.08), lightMat);
-      hl.position.set(side, 0.68, -1.75);
+      const sign = Math.sign(side);
+      const hlHousing = new THREE.Mesh(new THREE.BoxGeometry(0.30, 0.17, 0.10), trimMat);
+      hlHousing.position.set(side, 0.68, -1.80);
+      group.add(hlHousing);
+
+      const hl = new THREE.Mesh(new THREE.BoxGeometry(0.20, 0.12, 0.08), lightMat);
+      hl.position.set(side - sign * 0.03, 0.68, -1.83);
       group.add(hl);
+
+      const blinker = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.12, 0.08), amberMat);
+      blinker.position.set(side + sign * 0.10, 0.68, -1.82);
+      group.add(blinker);
     }
 
     // Střešní anténa
-    const antenna = new THREE.Mesh(new THREE.CylinderGeometry(0.015, 0.02, 0.28, 6), trimMat);
-    antenna.position.set(0, 1.54, 1.15);
+    const antenna = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.02, 0.26, 8), trimMat);
+    antenna.position.set(0, 1.52, 1.05);
     antenna.rotation.x = 0.25;
     group.add(antenna);
 
     // 4 kola se stříbrnými litými disky
-    const wheelGeo = new THREE.CylinderGeometry(0.32, 0.32, 0.22, 16);
+    const wheelGeo = new THREE.CylinderGeometry(0.32, 0.32, 0.22, 20);
     wheelGeo.rotateZ(Math.PI / 2);
-    const rimGeo = new THREE.CylinderGeometry(0.2, 0.2, 0.24, 12);
+    const rimGeo = new THREE.CylinderGeometry(0.2, 0.2, 0.24, 16);
     rimGeo.rotateZ(Math.PI / 2);
+    const hubGeo = new THREE.CylinderGeometry(0.065, 0.065, 0.26, 12);
+    hubGeo.rotateZ(Math.PI / 2);
 
     const wheelOffsets = [
-      [-0.82, 0.32, -1.12],
-      [0.82, 0.32, -1.12],
-      [-0.82, 0.32, 1.12],
-      [0.82, 0.32, 1.12]
+      [-0.81, 0.32, -1.12],
+      [0.81, 0.32, -1.12],
+      [-0.81, 0.32, 1.12],
+      [0.81, 0.32, 1.12]
     ];
 
     for (const [wx, wy, wz] of wheelOffsets) {
@@ -256,6 +353,7 @@ export class CarEntity {
       wGroup.position.set(wx, wy, wz);
       wGroup.add(new THREE.Mesh(wheelGeo, wheelMat));
       wGroup.add(new THREE.Mesh(rimGeo, rimMat));
+      wGroup.add(new THREE.Mesh(hubGeo, trimMat));
       group.add(wGroup);
       this.wheels.push(wGroup);
     }
@@ -271,27 +369,130 @@ export class CarEntity {
   }
 
   snapToTerrain() {
-    this.position.y = this.terrain.getHeight(this.position.x, this.position.z);
+    this.position.y = this.terrain.getSurfaceHeight(this.position.x, this.position.z) + 0.24;
     this.mesh.position.copy(this.position);
   }
 
+  applyDamage(impactSpeed) {
+    if (impactSpeed < 3.5) return;
+    const dmg = Math.min(45, (impactSpeed - 3.0) * 4.2);
+    this.health = Math.max(0, this.health - dmg);
+    this.damageLevel = 1 - this.health / 100;
+
+    if (this.mesh) {
+      const d = this.damageLevel;
+      this.mesh.scale.set(1 + d * 0.03, 1 - d * 0.04, 1 - d * 0.05);
+    }
+
+    if (this.bodyMat) {
+      const d = this.damageLevel;
+      const scorched = new THREE.Color(0x334155);
+      this.bodyMat.color.copy(this.baseColor).lerp(scorched, d * 0.45);
+      this.bodyMat.roughness = 0.26 + d * 0.55;
+    }
+
+    if (this.health < 65 && this.lightMat) {
+      this.lightMat.emissiveIntensity = 0.05;
+      this.lightMat.color.setHex(0x475569);
+    }
+    if (this.health < 40 && this.tailMat) {
+      this.tailMat.emissiveIntensity = 0.05;
+    }
+  }
+
+  repair() {
+    this.health = 100;
+    this.damageLevel = 0;
+    this.stunTimer = 0;
+    if (this.mesh) {
+      this.mesh.scale.set(1, 1, 1);
+    }
+    if (this.bodyMat) {
+      this.bodyMat.color.copy(this.baseColor);
+      this.bodyMat.roughness = 0.26;
+    }
+    if (this.lightMat) {
+      this.lightMat.emissiveIntensity = 0.65;
+      this.lightMat.color.setHex(0xfef08a);
+    }
+    if (this.tailMat) {
+      this.tailMat.emissiveIntensity = 0.45;
+    }
+  }
+
+  updateSmoke(dt) {
+    // Aktualizace stávajících částic kouře
+    for (let i = this.smokeParticles.length - 1; i >= 0; i--) {
+      const p = this.smokeParticles[i];
+      p.life -= dt;
+      if (p.life <= 0) {
+        this.scene.remove(p.mesh);
+        this.smokeParticles.splice(i, 1);
+      } else {
+        p.mesh.position.y += dt * 2.4;
+        p.mesh.position.x += p.vx * dt;
+        p.mesh.position.z += p.vz * dt;
+        p.mesh.scale.addScalar(dt * 1.1);
+        p.mesh.material.opacity = Math.max(0, (p.life / p.maxLife) * 0.55);
+      }
+    }
+
+    if (this.health >= 60) return;
+    this.smokeTimer -= dt;
+    if (this.smokeTimer <= 0) {
+      this.smokeTimer = this.health < 25 ? 0.12 : 0.25;
+      const dirX = -Math.sin(this.heading);
+      const dirZ = -Math.cos(this.heading);
+      const puffMat = new THREE.MeshBasicMaterial({
+        color: this.health < 25 ? 0x1e293b : 0x64748b,
+        transparent: true,
+        opacity: 0.55
+      });
+      const puff = new THREE.Mesh(new THREE.SphereGeometry(0.24, 7, 6), puffMat);
+      puff.position.set(
+        this.position.x + dirX * 1.35 + (Math.random() - 0.5) * 0.3,
+        this.position.y + 1.05,
+        this.position.z + dirZ * 1.35 + (Math.random() - 0.5) * 0.3
+      );
+      this.scene.add(puff);
+      this.smokeParticles.push({
+        mesh: puff,
+        life: 1.1,
+        maxLife: 1.1,
+        vx: (Math.random() - 0.5) * 0.8,
+        vz: (Math.random() - 0.5) * 0.8
+      });
+    }
+  }
+
   update(dt, keys) {
-    const maxForward = keys.has('ShiftLeft') || keys.has('ShiftRight') ? 32 : 24;
+    this.updateSmoke(dt);
+
+    if (this.stunTimer > 0) {
+      this.stunTimer = Math.max(0, this.stunTimer - dt);
+    }
+
+    const damageSlow = this.health <= 0 ? 0.45 : 1 - this.damageLevel * 0.25;
+    const maxForward = (keys.has('ShiftLeft') || keys.has('ShiftRight') ? 32 : 24) * damageSlow;
     const maxReverse = -10;
-    const accel = 18;
+    const accel = 18 * damageSlow;
     const brake = 28;
     const drag = 4.2;
 
     if (this.occupied) {
-      const throttle = (keys.has('KeyW') || keys.has('ArrowUp') ? 1 : 0) -
+      if (keys.has('KeyR')) {
+        this.repair();
+      }
+      const throttle =
+        this.touchThrottle +
+        (keys.has('KeyW') || keys.has('ArrowUp') ? 1 : 0) -
         (keys.has('KeyS') || keys.has('ArrowDown') ? 1 : 0);
 
-      if (throttle > 0) {
-        this.speed += accel * dt;
-      } else if (throttle < 0) {
-        this.speed -= (this.speed > 0 ? brake : accel * 0.7) * dt;
+      if (throttle > 0.1) {
+        this.speed += accel * Math.min(1, throttle) * dt;
+      } else if (throttle < -0.1) {
+        this.speed -= (this.speed > 0 ? brake : accel * 0.7) * Math.min(1, -throttle) * dt;
       } else {
-        // Přirozené brzdění motorem
         const sign = Math.sign(this.speed);
         const mag = Math.max(0, Math.abs(this.speed) - drag * dt);
         this.speed = sign * mag;
@@ -305,11 +506,11 @@ export class CarEntity {
 
       this.speed = Math.max(maxReverse, Math.min(maxForward, this.speed));
 
-      // Řízení závislé na rychlosti
       const steerInput =
+        this.touchSteer +
         (keys.has('KeyA') || keys.has('ArrowLeft') ? 1 : 0) -
         (keys.has('KeyD') || keys.has('ArrowRight') ? 1 : 0);
-      const targetSteer = steerInput * 0.55;
+      const targetSteer = Math.max(-1, Math.min(1, steerInput)) * 0.55;
       this.steerAngle += (targetSteer - this.steerAngle) * Math.min(1, dt * 10);
 
       if (Math.abs(this.speed) > 0.25) {
@@ -317,41 +518,109 @@ export class CarEntity {
         this.heading += this.steerAngle * turnFactor * dt * 3.2;
       }
     } else {
-      // Neobsazené auto postupně zastaví
       const sign = Math.sign(this.speed);
       const mag = Math.max(0, Math.abs(this.speed) - drag * 2 * dt);
       this.speed = sign * mag;
     }
 
-    // Pohyb v rovině XZ (heading=0 míří do -Z)
+    // Útlum nárazového impulsu a rotace po srážce
+    this.heading += this.angularVel * dt;
+    this.angularVel *= Math.max(0, 1 - dt * 5.5);
+
     const dirX = -Math.sin(this.heading);
     const dirZ = -Math.cos(this.heading);
-    const nextX = this.position.x + dirX * this.speed * dt;
-    const nextZ = this.position.z + dirZ * this.speed * dt;
+    const nextX = this.position.x + (dirX * this.speed + this.impactVx) * dt;
+    const nextZ = this.position.z + (dirZ * this.speed + this.impactVz) * dt;
+
+    this.impactVx *= Math.max(0, 1 - dt * 4.5);
+    this.impactVz *= Math.max(0, 1 - dt * 4.5);
 
     const resolved = this.collisionWorld.resolveCircle(nextX, nextZ, this.radius);
     this.position.x = resolved.x;
     this.position.z = resolved.z;
 
     if (resolved.collided) {
-      // Tlumení rychlosti při nárazu do budovy
-      this.speed *= 0.35;
+      const impactSpeed = Math.hypot(dirX * this.speed + this.impactVx, dirZ * this.speed + this.impactVz);
+      if (impactSpeed > 4.0) {
+        this.applyDamage(impactSpeed);
+      }
+      this.speed = -this.speed * 0.25;
+      this.impactVx *= -0.25;
+      this.impactVz *= -0.25;
     }
 
-    // Přizpůsobení terénu + lehký náklon podle svahu
-    const yCenter = this.terrain.getHeight(this.position.x, this.position.z);
-    const yFront = this.terrain.getHeight(this.position.x + dirX * 1.5, this.position.z + dirZ * 1.5);
+    // Přizpůsobení terénu + výška vozovky (+0.24 m) + lehký náklon podle svahu
+    const yCenter = this.terrain.getSurfaceHeight(this.position.x, this.position.z) + 0.24;
+    const yFront = this.terrain.getSurfaceHeight(this.position.x + dirX * 1.5, this.position.z + dirZ * 1.5) + 0.24;
     this.position.y = yCenter;
 
-    this.mesh.position.copy(this.position);
-    this.mesh.rotation.order = 'YXZ';
-    this.mesh.rotation.y = this.heading;
-    this.mesh.rotation.x = Math.atan2(yFront - yCenter, 1.5);
+    // Pokud auto řídí provoz a není sražené, TrafficSystem nastaví jeho pozici sám
+    if (this.occupied || this.takenByPlayer || this.stunTimer > 0 || Math.abs(this.impactVx) > 0.2 || Math.abs(this.impactVz) > 0.2 || Math.abs(this.speed) > 0.1 || this.trafficSpeed === 0) {
+      this.mesh.position.copy(this.position);
+      this.mesh.rotation.order = 'YXZ';
+      this.mesh.rotation.y = this.heading;
+      this.mesh.rotation.x = Math.atan2(yFront - yCenter, 1.5);
+    }
 
-    // Natočení předních kol
     this.wheels[0].rotation.y = this.steerAngle;
     this.wheels[1].rotation.y = this.steerAngle;
 
     return Math.abs(this.speed);
+  }
+}
+
+/**
+ * Fyzikální kolize mezi všemi auty ve světě (nárazy, odhození, rotace a poškození).
+ */
+export function resolveCarCollisions(cars) {
+  const minDist = 2.75;
+  const minDistSq = minDist * minDist;
+
+  for (let i = 0; i < cars.length; i++) {
+    const a = cars[i];
+    for (let j = i + 1; j < cars.length; j++) {
+      const b = cars[j];
+      const dx = b.position.x - a.position.x;
+      const dz = b.position.z - a.position.z;
+      const distSq = dx * dx + dz * dz;
+      if (distSq >= minDistSq || distSq < 1e-6) continue;
+
+      const dist = Math.sqrt(distSq);
+      const nx = dx / dist;
+      const nz = dz / dist;
+      const overlap = (minDist - dist) * 0.5;
+
+      a.position.x -= nx * overlap;
+      a.position.z -= nz * overlap;
+      b.position.x += nx * overlap;
+      b.position.z += nz * overlap;
+
+      const aSpeed = a.occupied ? a.speed : a.trafficSpeed;
+      const bSpeed = b.occupied ? b.speed : b.trafficSpeed;
+      const avx = -Math.sin(a.heading) * aSpeed + a.impactVx;
+      const avz = -Math.cos(a.heading) * aSpeed + a.impactVz;
+      const bvx = -Math.sin(b.heading) * bSpeed + b.impactVx;
+      const bvz = -Math.cos(b.heading) * bSpeed + b.impactVz;
+
+      const relVn = (avx - bvx) * nx + (avz - bvz) * nz;
+      if (relVn > 0.4) {
+        const impulse = relVn * 0.72;
+        a.impactVx -= nx * impulse;
+        a.impactVz -= nz * impulse;
+        b.impactVx += nx * impulse;
+        b.impactVz += nz * impulse;
+
+        a.speed *= 0.4;
+        b.speed *= 0.4;
+        a.angularVel += ((Math.random() - 0.5) * 0.6) * Math.min(3, relVn * 0.25);
+        b.angularVel += ((Math.random() - 0.5) * 0.9) * Math.min(4, relVn * 0.35);
+
+        if (!a.occupied) a.stunTimer = Math.max(a.stunTimer, 2.5);
+        if (!b.occupied) b.stunTimer = Math.max(b.stunTimer, 2.5);
+
+        a.applyDamage(relVn);
+        b.applyDamage(relVn);
+      }
+    }
   }
 }

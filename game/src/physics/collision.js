@@ -68,58 +68,88 @@ export class CollisionWorld {
   }
 
   /**
+   * Vrátí výšku střechy budovy pod bodem (x, z), nebo -Infinity pokud tam žádná budova není.
+   */
+  getRoofHeightAt(x, z) {
+    let maxRoof = -Infinity;
+    const candidates = this.queryCircle(x, z, 0.5);
+    for (const b of candidates) {
+      if (b.roofY === undefined || b.skipRoofBox) continue;
+      if (x < b.minX || x > b.maxX || z < b.minZ || z > b.maxZ) continue;
+      if (b.points && b.points.length >= 3) {
+        if (pointInPolygon(x, z, b.points) && b.roofY > maxRoof) {
+          maxRoof = b.roofY;
+        }
+      } else if (b.roofY > maxRoof) {
+        maxRoof = b.roofY;
+      }
+    }
+    return maxRoof;
+  }
+
+  /**
    * Vyřeší kolizi kruhu (x, z, radius) s okolními budovami (AABB + přesné hrany polygonu).
+   * Pokud je předáno `entityY >= b.roofY - 0.6`, budova se ignoruje (hráč stojí nebo letí nad střechou).
    * Vrací { x, z, collided, normalX, normalZ }.
    */
-  resolveCircle(x, z, radius) {
+  resolveCircle(x, z, radius, entityY = null) {
     let outX = x;
     let outZ = z;
     let collided = false;
     let normalX = 0;
     let normalZ = 0;
 
-    const candidates = this.queryCircle(outX, outZ, radius + 1);
+    // 3 relaxační průchody zabrání protlačení do sousední řadové budovy
+    for (let iter = 0; iter < 3; iter++) {
+      let movedInIter = false;
+      const candidates = this.queryCircle(outX, outZ, radius + 1.5);
 
-    for (const b of candidates) {
-      // Hrubý AABB test
-      if (
-        outX + radius < b.minX ||
-        outX - radius > b.maxX ||
-        outZ + radius < b.minZ ||
-        outZ - radius > b.maxZ
-      ) {
-        continue;
+      for (const b of candidates) {
+        if (entityY !== null && b.roofY !== undefined && entityY >= b.roofY - 0.6) {
+          continue;
+        }
+        // Hrubý AABB test
+        if (
+          outX + radius < b.minX ||
+          outX - radius > b.maxX ||
+          outZ + radius < b.minZ ||
+          outZ - radius > b.maxZ
+        ) {
+          continue;
+        }
+
+        if (b.points && b.points.length >= 3) {
+          const push = pushOutOfPolygon(outX, outZ, radius, b.points);
+          if (push) {
+            outX += push.dx;
+            outZ += push.dz;
+            collided = true;
+            movedInIter = true;
+            normalX = push.nx;
+            normalZ = push.nz;
+          }
+        } else {
+          const closestX = Math.max(b.minX, Math.min(outX, b.maxX));
+          const closestZ = Math.max(b.minZ, Math.min(outZ, b.maxZ));
+          const dx = outX - closestX;
+          const dz = outZ - closestZ;
+          const distSq = dx * dx + dz * dz;
+          if (distSq < radius * radius) {
+            const dist = Math.sqrt(distSq) || 0.0001;
+            const overlap = radius - dist;
+            const nx = dx / dist;
+            const nz = dz / dist;
+            outX += nx * overlap;
+            outZ += nz * overlap;
+            collided = true;
+            movedInIter = true;
+            normalX = nx;
+            normalZ = nz;
+          }
+        }
       }
 
-      if (b.points && b.points.length >= 3) {
-        // Test proti hranám polygonu + test zda je střed uvnitř polygonu
-        const push = pushOutOfPolygon(outX, outZ, radius, b.points);
-        if (push) {
-          outX += push.dx;
-          outZ += push.dz;
-          collided = true;
-          normalX = push.nx;
-          normalZ = push.nz;
-        }
-      } else {
-        // Fallback na AABB
-        const closestX = Math.max(b.minX, Math.min(outX, b.maxX));
-        const closestZ = Math.max(b.minZ, Math.min(outZ, b.maxZ));
-        const dx = outX - closestX;
-        const dz = outZ - closestZ;
-        const distSq = dx * dx + dz * dz;
-        if (distSq < radius * radius) {
-          const dist = Math.sqrt(distSq) || 0.0001;
-          const overlap = radius - dist;
-          const nx = dx / dist;
-          const nz = dz / dist;
-          outX += nx * overlap;
-          outZ += nz * overlap;
-          collided = true;
-          normalX = nx;
-          normalZ = nz;
-        }
-      }
+      if (!movedInIter) break;
     }
 
     return { x: outX, z: outZ, collided, normalX, normalZ };
@@ -143,6 +173,10 @@ function pushOutOfPolygon(cx, cz, radius, pts) {
   let minDistSq = Infinity;
   let bestCx = cx;
   let bestCz = cz;
+  let bestSegAx = 0;
+  let bestSegAz = 0;
+  let bestSegBx = 1;
+  let bestSegBz = 0;
 
   for (let i = 0; i < pts.length; i++) {
     const a = pts[i];
@@ -163,6 +197,10 @@ function pushOutOfPolygon(cx, cz, radius, pts) {
       minDistSq = dSq;
       bestCx = px;
       bestCz = pz;
+      bestSegAx = a.x;
+      bestSegAz = a.z;
+      bestSegBx = b.x;
+      bestSegBz = b.z;
     }
   }
 
@@ -171,13 +209,31 @@ function pushOutOfPolygon(cx, cz, radius, pts) {
     return null;
   }
 
-  const dist = Math.sqrt(minDistSq) || 0.0001;
-  let nx = (cx - bestCx) / dist;
-  let nz = (cz - bestCz) / dist;
+  const dist = Math.sqrt(minDistSq);
+  let nx;
+  let nz;
+
+  if (dist > 1e-5) {
+    nx = (cx - bestCx) / dist;
+    nz = (cz - bestCz) / dist;
+    if (inside) {
+      nx = -nx;
+      nz = -nz;
+    }
+  } else {
+    // Střed leží přesně na hraně: určíme normálu kolmou k hraně a otestujeme směr ven
+    const ex = bestSegBx - bestSegAx;
+    const ez = bestSegBz - bestSegAz;
+    const elen = Math.hypot(ex, ez) || 1;
+    nx = -ez / elen;
+    nz = ex / elen;
+    if (pointInPolygon(cx + nx * 0.05, cz + nz * 0.05, pts)) {
+      nx = -nx;
+      nz = -nz;
+    }
+  }
 
   if (inside) {
-    nx = -nx;
-    nz = -nz;
     const pushDist = radius + dist;
     return { dx: nx * pushDist, dz: nz * pushDist, nx, nz };
   }

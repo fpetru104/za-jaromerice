@@ -98,12 +98,18 @@ export function matchLandmark(featureId, props, center) {
  */
 export function createLandmarkModel(type, bounds, baseY, obb = null) {
   const group = new THREE.Group();
-  const cx = obb && ['nova_zbrojnice', 'stara_zbrojnice', 'autobusove_nadrazi', 'hotel_opera', 'od_rokyta', 'k_raji_405', 'radnice'].includes(type)
-    ? obb.centerX
-    : bounds.centerX;
-  const cz = obb && ['nova_zbrojnice', 'stara_zbrojnice', 'autobusove_nadrazi', 'hotel_opera', 'od_rokyta', 'k_raji_405', 'radnice'].includes(type)
-    ? obb.centerZ
-    : bounds.centerZ;
+  const cx =
+    type === 'zamek'
+      ? 125.87
+      : obb && ['nova_zbrojnice', 'stara_zbrojnice', 'autobusove_nadrazi', 'hotel_opera', 'od_rokyta', 'k_raji_405', 'radnice'].includes(type)
+        ? obb.centerX
+        : bounds.centerX;
+  const cz =
+    type === 'zamek'
+      ? 85.97
+      : obb && ['nova_zbrojnice', 'stara_zbrojnice', 'autobusove_nadrazi', 'hotel_opera', 'od_rokyta', 'k_raji_405', 'radnice'].includes(type)
+        ? obb.centerZ
+        : bounds.centerZ;
   group.position.set(cx, baseY, cz);
 
   if (type === 'zamek') {
@@ -153,6 +159,7 @@ export function createLandmarkModel(type, bounds, baseY, obb = null) {
 }
 
 function buildZamek(group, bounds) {
+  group.rotation.y = -0.2888; // Přesné natočení podle osy zámecké zahrady a OSM půdorysu
   const w = Math.max(66, Math.min(92, bounds.width * 0.94));
   const d = Math.max(46, Math.min(72, bounds.depth * 0.92));
 
@@ -643,12 +650,16 @@ function buildKostel(group, bounds) {
     group.add(lWin);
   }
 
+  const lanternCornice = new THREE.Mesh(new THREE.CylinderGeometry(2.65, 2.4, 0.55, 12), ochreMat);
+  lanternCornice.position.set(0, domeTopY + 4.4, -d * 0.04);
+  group.add(lanternCornice);
+
   const lanternCap = createBaroqueCupola(2.8, 4.2, slateMat);
-  lanternCap.position.set(0, domeTopY + 4.4, -d * 0.04);
+  lanternCap.position.set(0, domeTopY + 4.3, -d * 0.04);
   group.add(lanternCap);
 
   const mainCross = createGoldenCross(2.2, goldMat);
-  mainCross.position.set(0, domeTopY + 8.6, -d * 0.04);
+  mainCross.position.set(0, domeTopY + 8.5, -d * 0.04);
   group.add(mainCross);
 
   // 4. Dvě průčelní zvonice na západní straně (-X, směrem od zámku)
@@ -656,102 +667,523 @@ function buildKostel(group, bounds) {
   const towerH = 32.5;
   const towerX = -rx * 0.96;
   const towerZOffset = rz * 0.92;
+  const centerZ = -d * 0.04;
+
+  // Procedurální textury pro reálné barokní průčelí kostela sv. Markéty
+  const makeRusticatedOchreTex = () => {
+    const c = document.createElement('canvas');
+    c.width = 256;
+    c.height = 256;
+    const ctx = c.getContext('2d');
+    ctx.fillStyle = '#e2a83b';
+    ctx.fillRect(0, 0, 256, 256);
+    ctx.fillStyle = 'rgba(120, 72, 10, 0.28)';
+    for (let y = 16; y < 256; y += 32) {
+      ctx.fillRect(0, y, 256, 3);
+    }
+    ctx.fillStyle = 'rgba(255, 240, 195, 0.22)';
+    for (let y = 19; y < 256; y += 32) {
+      ctx.fillRect(0, y, 256, 2);
+    }
+    const tex = new THREE.CanvasTexture(c);
+    tex.wrapS = THREE.RepeatWrapping;
+    tex.wrapT = THREE.RepeatWrapping;
+    tex.repeat.set(1, 2);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    return tex;
+  };
+
+  const makeChurchWinTex = () => {
+    const c = document.createElement('canvas');
+    c.width = 128;
+    c.height = 192;
+    const ctx = c.getContext('2d');
+    ctx.fillStyle = '#2b2420';
+    ctx.fillRect(0, 0, 128, 192);
+    // Skleněné tabulky s jemným odleskem
+    const g = ctx.createLinearGradient(0, 0, 128, 192);
+    g.addColorStop(0, '#3e4756');
+    g.addColorStop(0.5, '#272c35');
+    g.addColorStop(1, '#1e2229');
+    ctx.fillStyle = g;
+    ctx.fillRect(8, 8, 112, 176);
+    // Mřížka okenních příček
+    ctx.fillStyle = '#5c432d';
+    for (let x = 36; x < 112; x += 28) ctx.fillRect(x, 8, 4, 176);
+    for (let y = 38; y < 176; y += 34) ctx.fillRect(8, y, 112, 4);
+    const tex = new THREE.CanvasTexture(c);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    return tex;
+  };
+
+  const makeChurchDoorTex = () => {
+    const c = document.createElement('canvas');
+    c.width = 128;
+    c.height = 256;
+    const ctx = c.getContext('2d');
+    ctx.fillStyle = '#52341e';
+    ctx.fillRect(0, 0, 128, 256);
+    // Svislá prkna a středová spára dvoukřídlých vrat
+    ctx.fillStyle = '#3b2313';
+    for (let x = 16; x < 128; x += 16) ctx.fillRect(x, 0, 2, 256);
+    ctx.fillRect(62, 0, 4, 256);
+    // Jemná diagonální výztuha
+    ctx.strokeStyle = 'rgba(30, 16, 8, 0.45)';
+    ctx.lineWidth = 4;
+    ctx.beginPath();
+    ctx.moveTo(8, 240);
+    ctx.lineTo(60, 140);
+    ctx.moveTo(120, 240);
+    ctx.lineTo(68, 140);
+    ctx.stroke();
+    const tex = new THREE.CanvasTexture(c);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    return tex;
+  };
+
+  const makeClockDialTex = () => {
+    const c = document.createElement('canvas');
+    c.width = 512;
+    c.height = 512;
+    const ctx = c.getContext('2d');
+    const cx = 256;
+    const cy = 256;
+
+    // Jemný namodrale šedý barokní ciferník jako na reálném kostele
+    const bgGrad = ctx.createRadialGradient(cx, cy, 30, cx, cy, 248);
+    bgGrad.addColorStop(0, '#eef4f8');
+    bgGrad.addColorStop(0.75, '#d5e1eb');
+    bgGrad.addColorStop(1, '#bccbd8');
+    ctx.fillStyle = bgGrad;
+    ctx.beginPath();
+    ctx.arc(cx, cy, 248, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Vnější a vnitřní kruhové linky minutové stupnice
+    ctx.strokeStyle = '#1e293b';
+    ctx.lineWidth = 6;
+    ctx.beginPath();
+    ctx.arc(cx, cy, 238, 0, Math.PI * 2);
+    ctx.stroke();
+
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.arc(cx, cy, 214, 0, Math.PI * 2);
+    ctx.stroke();
+
+    ctx.strokeStyle = '#b48224';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.arc(cx, cy, 138, 0, Math.PI * 2);
+    ctx.stroke();
+
+    // 60 minutových a 12 hodinových rysek
+    for (let i = 0; i < 60; i++) {
+      const a = (i / 60) * Math.PI * 2;
+      const isHour = i % 5 === 0;
+      ctx.save();
+      ctx.translate(cx, cy);
+      ctx.rotate(a);
+      ctx.fillStyle = '#0f172a';
+      if (isHour) {
+        ctx.fillRect(-4, -236, 8, 22);
+      } else {
+        ctx.fillRect(-1.5, -234, 3, 14);
+      }
+      ctx.restore();
+    }
+
+    // Římské číslice orientované radiálně po obvodu jako na reálném kostele
+    const numerals = ['XII', 'I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX', 'X', 'XI'];
+    ctx.fillStyle = '#0f172a';
+    ctx.font = 'bold 36px Georgia, serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    for (let i = 0; i < 12; i++) {
+      const a = (i / 12) * Math.PI * 2;
+      ctx.save();
+      ctx.translate(cx, cy);
+      ctx.rotate(a);
+      ctx.fillText(numerals[i], 0, -172);
+      ctx.restore();
+    }
+
+    const tex = new THREE.CanvasTexture(c);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    return tex;
+  };
+
+  const rustOchreMat = new THREE.MeshStandardMaterial({ map: makeRusticatedOchreTex(), roughness: 0.78 });
+  const churchWinMat = new THREE.MeshStandardMaterial({ map: makeChurchWinTex(), roughness: 0.42, metalness: 0.15 });
+  const churchDoorMat = new THREE.MeshStandardMaterial({ map: makeChurchDoorTex(), roughness: 0.78 });
+  const clockDialMat = new THREE.MeshStandardMaterial({ map: makeClockDialTex(), roughness: 0.35 });
+
+  // Pomocník pro přidání obloukového okna nebo dveří na západní (-X) stěnu
+  const addArchedOpening = (xFront, yBottom, zCenter, width, height, fillMat, withSill = false, withHood = true) => {
+    const archR = width / 2;
+    const rectH = Math.max(0.4, height - archR);
+
+    // Okrový vnější rám (pilastry po stranách + oblouk nahoře)
+    const frameW = 0.22;
+    for (const s of [-1, 1]) {
+      const jamb = new THREE.Mesh(new THREE.BoxGeometry(0.16, rectH, frameW), ochreMat);
+      jamb.position.set(xFront - 0.06, yBottom + rectH / 2, zCenter + s * (width / 2 + frameW / 2 - 0.02));
+      group.add(jamb);
+    }
+
+    // Výplň (obdélník + půlkruhový oblouk)
+    const rectFill = new THREE.Mesh(new THREE.BoxGeometry(0.12, rectH, width), fillMat);
+    rectFill.position.set(xFront - 0.04, yBottom + rectH / 2, zCenter);
+    group.add(rectFill);
+
+    const archFill = new THREE.Mesh(
+      new THREE.CylinderGeometry(archR, archR, 0.12, 14, 1, false, 0, Math.PI),
+      fillMat
+    );
+    archFill.rotation.z = Math.PI / 2;
+    archFill.position.set(xFront - 0.04, yBottom + rectH, zCenter);
+    group.add(archFill);
+
+    // Okrový archivolt nad obloukem
+    if (withHood) {
+      const hood = new THREE.Mesh(
+        new THREE.TorusGeometry(archR + 0.16, 0.14, 6, 14, Math.PI),
+        ochreMat
+      );
+      hood.rotation.y = Math.PI / 2;
+      hood.position.set(xFront - 0.08, yBottom + rectH, zCenter);
+      group.add(hood);
+
+      const keystone = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.42, 0.3), ochreMat);
+      keystone.position.set(xFront - 0.1, yBottom + rectH + archR + 0.16, zCenter);
+      group.add(keystone);
+    }
+
+    if (withSill) {
+      const sill = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.24, width + 0.65), ochreMat);
+      sill.position.set(xFront - 0.1, yBottom - 0.12, zCenter);
+      group.add(sill);
+    }
+  };
 
   for (const side of [-1, 1]) {
     const tx = towerX;
-    const tz = -d * 0.04 + side * towerZOffset;
+    const tz = centerZ + side * towerZOffset;
+    const tFrontX = tx - towerW / 2;
 
-    // Základní tělo věže
-    const tBody = new THREE.Mesh(new THREE.BoxGeometry(towerW, towerH, towerW), creamMat);
-    tBody.position.set(tx, towerH / 2, tz);
+    // 4a. Spodní rustikovaný okrový sokl věže (0 až 11.2 m)
+    const baseH = 11.2;
+    const tBase = new THREE.Mesh(new THREE.BoxGeometry(towerW + 0.12, baseH, towerW + 0.12), rustOchreMat);
+    tBase.position.set(tx, baseH / 2, tz);
+    group.add(tBase);
+
+    // Dolní obruba věže
+    const tPlinth = new THREE.Mesh(new THREE.BoxGeometry(towerW + 0.45, 0.9, towerW + 0.45), ochreMat);
+    tPlinth.position.set(tx, 0.45, tz);
+    group.add(tPlinth);
+
+    // Malé boční dveře a čtvercové okénko na čelní straně věže
+    const tDoor = new THREE.Mesh(new THREE.BoxGeometry(0.14, 2.5, 1.55), churchDoorMat);
+    tDoor.position.set(tFrontX - 0.08, 1.25, tz);
+    group.add(tDoor);
+    const tDoorFrame = new THREE.Mesh(new THREE.BoxGeometry(0.12, 2.7, 1.85), ochreMat);
+    tDoorFrame.position.set(tFrontX - 0.05, 1.35, tz);
+    group.add(tDoorFrame);
+
+    const tSmallWin = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.85, 0.9), churchWinMat);
+    tSmallWin.position.set(tFrontX - 0.08, 3.65, tz);
+    group.add(tSmallWin);
+    const tSmallWinFrame = new THREE.Mesh(new THREE.BoxGeometry(0.12, 1.1, 1.15), ochreMat);
+    tSmallWinFrame.position.set(tFrontX - 0.05, 3.65, tz);
+    group.add(tSmallWinFrame);
+
+    // 4b. Střední a horní bílé tělo věže (11.2 m až towerH)
+    const upperH = towerH - baseH;
+    const tBody = new THREE.Mesh(new THREE.BoxGeometry(towerW, upperH, towerW), creamMat);
+    tBody.position.set(tx, baseH + upperH / 2, tz);
     group.add(tBody);
 
-    // Okrové nárožní pilastry
+    // Okrové nárožní pilastry nad rustikovaným soklem
     for (const cx of [-1, 1]) {
       for (const cz of [-1, 1]) {
-        const corner = new THREE.Mesh(new THREE.BoxGeometry(1.0, towerH, 1.0), ochreMat);
-        corner.position.set(tx + cx * (towerW / 2 - 0.35), towerH / 2, tz + cz * (towerW / 2 - 0.35));
+        const corner = new THREE.Mesh(new THREE.BoxGeometry(1.05, upperH, 1.05), ochreMat);
+        corner.position.set(tx + cx * (towerW / 2 - 0.36), baseH + upperH / 2, tz + cz * (towerW / 2 - 0.36));
         group.add(corner);
       }
     }
 
-    // Patrové okrové římsy
-    for (const ry of [2.4, 10.5, 18.5, 25.5, towerH]) {
-      const band = new THREE.Mesh(new THREE.BoxGeometry(towerW + 0.5, 0.7, towerW + 0.5), ochreMat);
+    // Patrové okrové římsy věže
+    for (const ry of [baseH, 18.8, 21.2, towerH]) {
+      const band = new THREE.Mesh(new THREE.BoxGeometry(towerW + 0.6, 0.75, towerW + 0.6), ochreMat);
       band.position.set(tx, ry, tz);
       group.add(band);
     }
 
-    // Zvonicová okna na všech 4 stranách horního patra
-    const belfryY = towerH - 3.0;
+    // Střední obloukové okno na čelní straně věže (12.8 až 16.4 m)
+    addArchedOpening(tFrontX, 12.9, tz, 1.9, 3.4, churchWinMat, true, true);
+
+    // Zvonicová oblouková okna + precizní věžní hodiny na všech 4 stranách horního patra
+    const belfryY = 25.0;
+    const clockY = 29.55;
+    const handMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.35, metalness: 0.3 });
+
     for (let f = 0; f < 4; f++) {
       const fa = (f * Math.PI) / 2;
-      const bWin = new THREE.Mesh(new THREE.BoxGeometry(2.3, 3.8, 0.35), winMat);
-      bWin.position.set(
-        tx + Math.sin(fa) * (towerW / 2 + 0.05),
-        belfryY,
-        tz + Math.cos(fa) * (towerW / 2 + 0.05)
+      const faceGroup = new THREE.Group();
+      faceGroup.position.set(tx, 0, tz);
+      faceGroup.rotation.y = fa;
+
+      const zFace = towerW / 2 + 0.05;
+
+      // Obloukové zvonicové okno
+      const bWin = new THREE.Mesh(new THREE.BoxGeometry(2.3, 3.8, 0.3), churchWinMat);
+      bWin.position.set(0, belfryY, zFace);
+      faceGroup.add(bWin);
+
+      const bArch = new THREE.Mesh(
+        new THREE.CylinderGeometry(1.15, 1.15, 0.3, 16, 1, false, 0, Math.PI),
+        churchWinMat
       );
-      bWin.rotation.y = fa;
-      group.add(bWin);
+      bArch.rotation.x = Math.PI / 2;
+      bArch.position.set(0, belfryY + 1.9, zFace);
+      faceGroup.add(bArch);
+
+      const bFrame = new THREE.Mesh(
+        new THREE.TorusGeometry(1.25, 0.15, 8, 16, Math.PI),
+        ochreMat
+      );
+      bFrame.position.set(0, belfryY + 1.9, zFace + 0.04);
+      faceGroup.add(bFrame);
+
+      // Precizní věžní hodiny (okrový rám + zlatá obruba + ciferník s římskými číslicemi + 3D ručičky)
+      const clockGroup = new THREE.Group();
+      clockGroup.position.set(0, clockY, zFace + 0.06);
+
+      const outerBezel = new THREE.Mesh(new THREE.TorusGeometry(1.26, 0.13, 10, 32), ochreMat);
+      clockGroup.add(outerBezel);
+
+      const innerGoldRing = new THREE.Mesh(new THREE.TorusGeometry(1.14, 0.045, 8, 32), goldMat);
+      innerGoldRing.position.z = 0.03;
+      clockGroup.add(innerGoldRing);
+
+      const dialMesh = new THREE.Mesh(new THREE.CircleGeometry(1.14, 32), clockDialMat);
+      dialMesh.position.z = 0.02;
+      clockGroup.add(dialMesh);
+
+      // 3D hodinová a minutová ručička + středový čep
+      const hourHandPivot = new THREE.Group();
+      hourHandPivot.position.z = 0.05;
+      hourHandPivot.rotation.z = 0.85;
+      const hourHand = new THREE.Mesh(new THREE.BoxGeometry(0.085, 0.62, 0.03), handMat);
+      hourHand.position.y = 0.25;
+      hourHandPivot.add(hourHand);
+      clockGroup.add(hourHandPivot);
+
+      const minHandPivot = new THREE.Group();
+      minHandPivot.position.z = 0.065;
+      minHandPivot.rotation.z = -0.95;
+      const minHand = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.88, 0.03), handMat);
+      minHand.position.y = 0.36;
+      minHandPivot.add(minHand);
+      clockGroup.add(minHandPivot);
+
+      const centerPin = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.08, 0.06, 12), goldMat);
+      centerPin.rotation.x = Math.PI / 2;
+      centerPin.position.z = 0.06;
+      clockGroup.add(centerPin);
+
+      // Hlavice okrových pilastrů po stranách hodin
+      for (const s of [-1, 1]) {
+        const capBase = new THREE.Mesh(new THREE.BoxGeometry(1.35, 0.55, 0.28), ochreMat);
+        capBase.position.set(s * 2.55, clockY - 0.05, zFace + 0.04);
+        faceGroup.add(capBase);
+
+        const capAbacus = new THREE.Mesh(new THREE.BoxGeometry(1.6, 0.24, 0.36), ochreMat);
+        capAbacus.position.set(s * 2.55, clockY + 0.3, zFace + 0.06);
+        faceGroup.add(capAbacus);
+      }
+
+      faceGroup.add(clockGroup);
+      group.add(faceGroup);
     }
 
-    // Věžní hodiny na západní (-X) i boční straně
-    const clockRim = new THREE.Mesh(new THREE.CylinderGeometry(1.35, 1.35, 0.25, 16), goldMat);
-    clockRim.rotation.z = Math.PI / 2;
-    clockRim.position.set(tx - towerW / 2 - 0.08, 22.0, tz);
-    group.add(clockRim);
+    // Výrazná profilovaná horní římsa věže s tmavou oplechovanou hranou
+    const topCorniceOchre = new THREE.Mesh(new THREE.BoxGeometry(towerW + 0.95, 0.65, towerW + 0.95), ochreMat);
+    topCorniceOchre.position.set(tx, towerH + 0.22, tz);
+    group.add(topCorniceOchre);
 
-    const clockFace = new THREE.Mesh(new THREE.CylinderGeometry(1.12, 1.12, 0.28, 16), clockFaceMat);
-    clockFace.rotation.z = Math.PI / 2;
-    clockFace.position.set(tx - towerW / 2 - 0.1, 22.0, tz);
-    group.add(clockFace);
+    const topCorniceSlate = new THREE.Mesh(new THREE.BoxGeometry(towerW + 1.1, 0.2, towerW + 1.1), slateMat);
+    topCorniceSlate.position.set(tx, towerH + 0.62, tz);
+    group.add(topCorniceSlate);
 
-    // Barokní báň věže + zlatý kříž
-    const towerCap = createBaroqueCupola(towerW * 0.58, 7.6, slateMat);
-    towerCap.position.set(tx, towerH + 0.3, tz);
-    group.add(towerCap);
+    // Barokní nástavec (atika) s půlkruhovým okénkem, volutami a nízkou břidlicovou stříškou (místo báně)
+    const atticW = towerW * 0.66;
+    const atticH = 2.2;
+    const atticY = towerH + 0.72 + atticH / 2;
 
-    const tCross = createGoldenCross(1.8, goldMat);
-    tCross.position.set(tx, towerH + 7.9, tz);
+    const atticBody = new THREE.Mesh(new THREE.BoxGeometry(atticW, atticH, atticW), creamMat);
+    atticBody.position.set(tx, atticY, tz);
+    group.add(atticBody);
+
+    // Půlkruhová okénka a okrové voluty po všech 4 stranách atiky
+    for (let f = 0; f < 4; f++) {
+      const fa = (f * Math.PI) / 2;
+      const ag = new THREE.Group();
+      ag.position.set(tx, atticY, tz);
+      ag.rotation.y = fa;
+
+      const az = atticW / 2 + 0.04;
+      const semiWin = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.72, 0.72, 0.14, 14, 1, false, 0, Math.PI),
+        churchWinMat
+      );
+      semiWin.rotation.x = Math.PI / 2;
+      semiWin.position.set(0, -0.35, az);
+      ag.add(semiWin);
+
+      const semiRim = new THREE.Mesh(
+        new THREE.TorusGeometry(0.78, 0.11, 6, 14, Math.PI),
+        ochreMat
+      );
+      semiRim.position.set(0, -0.35, az + 0.03);
+      ag.add(semiRim);
+
+      // Okrové voluty po stranách atiky
+      for (const s of [-1, 1]) {
+        const volute = new THREE.Mesh(new THREE.BoxGeometry(0.55, 1.7, 0.28), ochreMat);
+        volute.position.set(s * (atticW / 2 + 0.12), -0.15, az - 0.12);
+        volute.rotation.z = s * 0.22;
+        ag.add(volute);
+      }
+
+      group.add(ag);
+    }
+
+    const atticCornice = new THREE.Mesh(new THREE.BoxGeometry(atticW + 0.65, 0.42, atticW + 0.65), ochreMat);
+    atticCornice.position.set(tx, towerH + 0.72 + atticH + 0.18, tz);
+    group.add(atticCornice);
+
+    // Tmavá oplechovaná hrana na římse atiky + tvarovaná barokní čtyřboká zvoncová střecha
+    const atticRoofBaseY = towerH + 0.72 + atticH + 0.39;
+    const atticEaves = new THREE.Mesh(new THREE.BoxGeometry(atticW + 0.78, 0.14, atticW + 0.78), slateMat);
+    atticEaves.position.set(tx, atticRoofBaseY, tz);
+    group.add(atticEaves);
+
+    const rRoof = (atticW + 0.68) * 0.71;
+    const roofProfile = [
+      new THREE.Vector2(rRoof, 0.0),
+      new THREE.Vector2(rRoof * 0.94, 0.16),
+      new THREE.Vector2(rRoof * 0.84, 0.52),
+      new THREE.Vector2(rRoof * 0.68, 1.02),
+      new THREE.Vector2(rRoof * 0.44, 1.48),
+      new THREE.Vector2(rRoof * 0.20, 1.88),
+      new THREE.Vector2(0.05, 2.35)
+    ];
+    const atticRoof = new THREE.Mesh(new THREE.LatheGeometry(roofProfile, 4), slateMat);
+    atticRoof.rotation.y = Math.PI / 4;
+    atticRoof.position.set(tx, atticRoofBaseY + 0.04, tz);
+    group.add(atticRoof);
+
+    const tOrb = new THREE.Mesh(new THREE.SphereGeometry(0.24, 10, 10), goldMat);
+    tOrb.position.set(tx, atticRoofBaseY + 2.45, tz);
+    group.add(tOrb);
+
+    const tCross = createGoldenCross(1.65, goldMat);
+    tCross.position.set(tx, atticRoofBaseY + 2.65, tz);
     group.add(tCross);
   }
 
-  // Spojovací vstupní průčelí mezi věžemi na západní straně (-X) s otevřeným průchodem do kostela
+  // Spojovací 5osé barokní průčelí mezi věžemi na západní straně (-X) s otevřeným středovým vstupem
   const facadeD = towerZOffset * 2 - towerW;
   const doorW = 3.2;
   const doorH = 4.6;
-  const centerZ = -d * 0.04;
+  const facadeH = 17.0;
+  const facadeFrontX = towerX + 0.2 - 5.6 / 2;
+
   if (facadeD > doorW + 1) {
     const sideW = (facadeD - doorW) / 2;
     for (const side of [-1, 1]) {
       const sz = centerZ + side * (doorW / 2 + sideW / 2);
-      const wing = new THREE.Mesh(new THREE.BoxGeometry(5.6, 17, sideW), creamMat);
-      wing.position.set(towerX + 0.2, 8.5, sz);
+      const wing = new THREE.Mesh(new THREE.BoxGeometry(5.6, facadeH, sideW), creamMat);
+      wing.position.set(towerX + 0.2, facadeH / 2, sz);
       group.add(wing);
 
-      const wingPlinth = new THREE.Mesh(new THREE.BoxGeometry(5.8, 2.4, sideW + 0.1), ochreMat);
-      wingPlinth.position.set(towerX + 0.2, 1.2, sz);
+      const wingPlinth = new THREE.Mesh(new THREE.BoxGeometry(5.85, 1.0, sideW + 0.1), ochreMat);
+      wingPlinth.position.set(towerX + 0.2, 0.5, sz);
       group.add(wingPlinth);
     }
 
-    // Překlad nad otevřeným vstupem
-    const lintel = new THREE.Mesh(new THREE.BoxGeometry(5.6, 17 - doorH, doorW), creamMat);
-    lintel.position.set(towerX + 0.2, doorH + (17 - doorH) / 2, centerZ);
+    // Překlad nad otevřeným středovým vstupem
+    const lintel = new THREE.Mesh(new THREE.BoxGeometry(5.6, facadeH - doorH, doorW), creamMat);
+    lintel.position.set(towerX + 0.2, doorH + (facadeH - doorH) / 2, centerZ);
     group.add(lintel);
 
-    const entryTop = new THREE.Mesh(new THREE.BoxGeometry(6.0, 0.9, facadeD + 0.4), ochreMat);
-    entryTop.position.set(towerX + 0.2, 17.2, centerZ);
+    // Horní kladí a profilovaná okrová římsa
+    const frieze = new THREE.Mesh(new THREE.BoxGeometry(5.9, 0.45, facadeD + 0.2), ochreMat);
+    frieze.position.set(towerX + 0.2, facadeH - 1.0, centerZ);
+    group.add(frieze);
+
+    const entryTop = new THREE.Mesh(new THREE.BoxGeometry(6.15, 0.85, facadeD + 0.5), ochreMat);
+    entryTop.position.set(towerX + 0.2, facadeH + 0.25, centerZ);
     group.add(entryTop);
 
-    // Okrový rám vstupního portálu (průchod zůstává otevřený)
-    const frameTop = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.7, doorW + 0.8), ochreMat);
-    frameTop.position.set(towerX - 2.65, doorH + 0.25, centerZ);
+    // 6 svislých okrových pilastrů rozdělujících průčelí na 5 os
+    const bayW = facadeD / 5;
+    for (let p = 0; p <= 5; p++) {
+      const pz = centerZ - facadeD / 2 + p * bayW;
+      const pilW = (p === 0 || p === 5) ? 0.55 : 0.72;
+      const pilOffsetZ = p === 0 ? 0.28 : p === 5 ? -0.28 : 0;
+      const pil = new THREE.Mesh(new THREE.BoxGeometry(0.32, facadeH - 0.8, pilW), ochreMat);
+      pil.position.set(facadeFrontX - 0.14, (facadeH - 0.8) / 2, pz + pilOffsetZ);
+      group.add(pil);
+
+      // Hlavice pilastru pod římsou
+      const cap = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.55, pilW + 0.22), ochreMat);
+      cap.position.set(facadeFrontX - 0.16, facadeH - 1.45, pz + pilOffsetZ);
+      group.add(cap);
+    }
+
+    // Rám a oblouk otevřeného hlavního vstupu (osa 3 — průchod zůstává volný)
+    const frameTop = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.6, doorW + 0.8), ochreMat);
+    frameTop.position.set(facadeFrontX - 0.15, doorH + 0.2, centerZ);
     group.add(frameTop);
     for (const side of [-1, 1]) {
-      const jamb = new THREE.Mesh(new THREE.BoxGeometry(0.5, doorH, 0.45), ochreMat);
-      jamb.position.set(towerX - 2.65, doorH / 2, centerZ + side * (doorW / 2 + 0.18));
+      const jamb = new THREE.Mesh(new THREE.BoxGeometry(0.5, doorH, 0.42), ochreMat);
+      jamb.position.set(facadeFrontX - 0.15, doorH / 2, centerZ + side * (doorW / 2 + 0.18));
       group.add(jamb);
+    }
+    const centerArchHood = new THREE.Mesh(
+      new THREE.TorusGeometry(doorW / 2 + 0.25, 0.18, 6, 16, Math.PI),
+      ochreMat
+    );
+    centerArchHood.rotation.y = Math.PI / 2;
+    centerArchHood.position.set(facadeFrontX - 0.18, doorH + 0.35, centerZ);
+    group.add(centerArchHood);
+
+    // 5 os průčelí: přízemní dveře/okna + horní okna + parapetní výplně
+    for (let b = 0; b < 5; b++) {
+      const bz = centerZ - facadeD / 2 + (b + 0.5) * bayW;
+
+      // Přízemí (osy 1 a 5: obloukové dřevěné dveře, osy 2 a 4: oblouková okna, osa 3: otevřený portál)
+      if (b === 0 || b === 4) {
+        addArchedOpening(facadeFrontX, 0.0, bz, 2.35, 5.2, churchDoorMat, false, true);
+      } else if (b === 1 || b === 3) {
+        addArchedOpening(facadeFrontX, 2.1, bz, 1.9, 3.6, churchWinMat, true, true);
+      }
+
+      // Horní patro: všech 5 os má obloukové okno
+      addArchedOpening(facadeFrontX, 10.6, bz, 1.85, 3.5, churchWinMat, true, true);
+
+      // Dekorativní okrově orámovaná parapetní pole pod okny ve středních 3 osách (2, 3, 4)
+      if (b >= 1 && b <= 3) {
+        const panelOuter = new THREE.Mesh(new THREE.BoxGeometry(0.1, 2.35, 2.3), ochreMat);
+        panelOuter.position.set(facadeFrontX - 0.04, 8.75, bz);
+        group.add(panelOuter);
+
+        const panelInner = new THREE.Mesh(new THREE.BoxGeometry(0.12, 1.95, 1.9), creamMat);
+        panelInner.position.set(facadeFrontX - 0.06, 8.75, bz);
+        group.add(panelInner);
+      }
     }
   }
 
@@ -918,95 +1350,8 @@ function createGoldenCross(height, material) {
 }
 
 function buildRadnice(group, bounds, obb) {
-  const w = obb ? Math.min(20, obb.thickness * 0.94) : Math.max(16, Math.min(22, bounds.width));
-  const fullD = obb ? obb.length : Math.max(10, Math.min(16, bounds.depth));
-  const wallH = 8.8;
-
-  if (obb) {
-    // Otočíme o -90°, aby čelní funkcionalistická fasáda (+Z) koukala přímo do náměstí Míru ke kašně
-    group.rotation.y = orientAngleToFront(obb.angle, -0.5, -0.86) - Math.PI / 2;
-  }
-
-  // Umístíme čelní funkcionalistickou fasádu 0.35 m před OSM podklad při zachování původního půdorysu
-  const frontGroup = new THREE.Group();
-  frontGroup.position.set(0, 0, fullD / 2 + 0.35);
-  group.add(frontGroup);
-
-  const greyMat = new THREE.MeshStandardMaterial({ color: 0xc9c4bd, roughness: 0.78 });
-  const creamMat = new THREE.MeshStandardMaterial({ color: 0xe5dec9, roughness: 0.75 });
-  const trimMat = new THREE.MeshStandardMaterial({ color: 0x9a6b3b, roughness: 0.78 });
-  const glassMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.25, metalness: 0.3 });
-  const whiteMat = new THREE.MeshStandardMaterial({ color: 0xf1f5f9, roughness: 0.6 });
-  const boardMat = new THREE.MeshStandardMaterial({ color: 0x1d4ed8, roughness: 0.4 });
-
-  // Levá a středová část (předsazený 2. nadzemní blok RADNICE se sloupem)
-  const leftW = w * 0.62;
-  const leftX = -w * 0.18;
-
-  // Horní předsazené patro s 5 vysokými okny
-  const upperBox = new THREE.Mesh(new THREE.BoxGeometry(leftW, 4.4, 1.4), greyMat);
-  upperBox.position.set(leftX, 6.6, 0.4);
-  frontGroup.add(upperBox);
-
-  const winFrame = new THREE.Mesh(new THREE.BoxGeometry(leftW * 0.78, 2.7, 0.2), creamMat);
-  winFrame.position.set(leftX, 6.4, 1.12);
-  frontGroup.add(winFrame);
-
-  for (let i = -2; i <= 2; i++) {
-    const wg = new THREE.Mesh(new THREE.BoxGeometry(leftW * 0.12, 2.35, 0.24), glassMat);
-    wg.position.set(leftX + i * (leftW * 0.145), 6.4, 1.14);
-    frontGroup.add(wg);
-  }
-
-  // Přízemí: okno vlevo + zapuštěný vstup se schody a kulatým sloupem
-  const groundLeftWin = new THREE.Mesh(new THREE.BoxGeometry(leftW * 0.36, 2.1, 0.25), glassMat);
-  groundLeftWin.position.set(leftX - leftW * 0.25, 2.3, 0.05);
-  frontGroup.add(groundLeftWin);
-
-  const entryDoor = new THREE.Mesh(new THREE.BoxGeometry(leftW * 0.32, 3.2, 0.25), glassMat);
-  entryDoor.position.set(leftX + leftW * 0.18, 1.8, -0.35);
-  frontGroup.add(entryDoor);
-
-  const pillar = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.34, 4.4, 12), creamMat);
-  pillar.position.set(leftX + leftW * 0.44, 2.2, 0.85);
-  frontGroup.add(pillar);
-
-  const steps = new THREE.Mesh(new THREE.BoxGeometry(leftW * 0.52, 0.45, 1.4), creamMat);
-  steps.position.set(leftX + leftW * 0.2, 0.22, 0.55);
-  frontGroup.add(steps);
-
-  // Pravá část (krémová okna s hnědým obkladem + modré úřední desky)
-  const rightW = w * 0.36;
-  const rightX = w * 0.32;
-
-  const rightFacade = new THREE.Mesh(new THREE.BoxGeometry(rightW, wallH, 0.8), greyMat);
-  rightFacade.position.set(rightX, wallH / 2, 0);
-  frontGroup.add(rightFacade);
-
-  const rightPanel = new THREE.Mesh(new THREE.BoxGeometry(rightW * 0.72, 6.2, 0.9), creamMat);
-  rightPanel.position.set(rightX, 5.2, 0.02);
-  frontGroup.add(rightPanel);
-
-  for (const wy of [3.5, 6.8]) {
-    const rw = new THREE.Mesh(new THREE.BoxGeometry(rightW * 0.62, 2.1, 0.96), glassMat);
-    rw.position.set(rightX, wy, 0.04);
-    frontGroup.add(rw);
-  }
-
-  for (const bx of [-rightW * 0.34, rightW * 0.34]) {
-    const bTrim = new THREE.Mesh(new THREE.BoxGeometry(0.28, 6.2, 0.95), trimMat);
-    bTrim.position.set(rightX + bx, 5.2, 0.03);
-    frontGroup.add(bTrim);
-  }
-
-  // Modré úřední desky pod oknem
-  const board = new THREE.Mesh(new THREE.BoxGeometry(rightW * 0.72, 1.05, 0.16), boardMat);
-  board.position.set(rightX, 1.45, 0.48);
-  frontGroup.add(board);
-
-  const plinth = new THREE.Mesh(new THREE.BoxGeometry(w, 0.7, 0.9), whiteMat);
-  plinth.position.set(0, 0.35, 0.1);
-  frontGroup.add(plinth);
+  // Radnice nyní používá přímo svůj přesný OSM půdorys a integrovanou funkcionalistickou
+  // fasádní texturu ('radnice' v textures.js) bez předsazených nalepených desek.
 }
 
 function buildNadrazi(group, bounds) {
@@ -2194,30 +2539,41 @@ export function createEbottHill(scene, terrain) {
 
   const worldPts = loopWgs84.map(([lon, lat]) => wgs84ToMeters(lon, lat));
   const pos = wgs84ToMeters(LANDMARK_LOCATIONS.ebott.lon, LANDMARK_LOCATIONS.ebott.lat);
-  const baseY = terrain.getHeight(pos.x + 65, pos.z + 65);
+  const baseY = terrain.getSurfaceHeight(pos.x, pos.z);
   const group = new THREE.Group();
   group.position.set(pos.x, baseY, pos.z);
 
   const localPts = worldPts.map((p) => ({ x: p.x - pos.x, z: p.z - pos.z }));
-  const peakH = 11.0;
+  const peakH = 5.8;
 
-  // Vrstevnicový 3D kopec přesně kopírující tvar smyčky (odsazený 2.5 m dovnitř od cesty)
+  // Vrstevnicový 3D kopec přesně usazený na skutečnou výšku terénu v každém bodě
   const rings = [
-    { scale: 0.86, y: 0.0 },
-    { scale: 0.72, y: peakH * 0.25 },
-    { scale: 0.55, y: peakH * 0.55 },
-    { scale: 0.36, y: peakH * 0.82 },
-    { scale: 0.16, y: peakH }
+    { scale: 0.88, h: 0.12 },
+    { scale: 0.72, h: peakH * 0.28 },
+    { scale: 0.54, h: peakH * 0.58 },
+    { scale: 0.34, h: peakH * 0.84 },
+    { scale: 0.15, h: peakH }
   ];
 
   const positions = [];
   const indices = [];
   const n = localPts.length;
+  const ringHeights = [];
 
-  for (const r of rings) {
+  for (let ri = 0; ri < rings.length; ri++) {
+    const r = rings[ri];
+    const t = ri / (rings.length - 1);
+    const rowY = [];
     for (const p of localPts) {
-      positions.push(p.x * r.scale, r.y, p.z * r.scale);
+      const lx = p.x * r.scale;
+      const lz = p.z * r.scale;
+      const groundDelta = terrain.getSurfaceHeight(pos.x + lx, pos.z + lz) - baseY;
+      // U paty kopce přesně sleduje terén, směrem k vrcholu plynule přechází do rovné koruny
+      const vy = groundDelta * (1 - t) + r.h;
+      positions.push(lx, vy, lz);
+      rowY.push(vy);
     }
+    ringHeights.push(rowY);
   }
 
   for (let ri = 0; ri < rings.length - 1; ri++) {
@@ -2235,33 +2591,41 @@ export function createEbottHill(scene, terrain) {
   geo.setIndex(indices);
   geo.computeVertexNormals();
 
-  const hillMat = new THREE.MeshStandardMaterial({ color: 0x2e7d32, roughness: 0.92, side: THREE.DoubleSide });
+  const hillMat = new THREE.MeshStandardMaterial({
+    color: 0x2e7d32,
+    roughness: 0.92,
+    side: THREE.DoubleSide,
+    polygonOffset: true,
+    polygonOffsetFactor: -1,
+    polygonOffsetUnits: -1
+  });
   const hillMesh = new THREE.Mesh(geo, hillMat);
   hillMesh.castShadow = true;
   hillMesh.receiveShadow = true;
   group.add(hillMesh);
 
-  // Tmavý kráter na vrcholu + stromy po svahu
+  // Tmavý kráter na vrcholu + zelená koruna a stromy po svahu
   const holeMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.95 });
-  const hole = new THREE.Mesh(new THREE.CylinderGeometry(2.2, 1.6, 0.4, 16), holeMat);
-  hole.position.set(0, peakH - 0.1, 0);
+  const hole = new THREE.Mesh(new THREE.CylinderGeometry(2.3, 1.6, 0.45, 16), holeMat);
+  hole.position.set(0, peakH - 0.12, 0);
   group.add(hole);
 
   const trunkMat = new THREE.MeshStandardMaterial({ color: 0x5c4033, roughness: 0.9 });
   const crownMat = new THREE.MeshStandardMaterial({ color: 0x1b5e20, roughness: 0.88 });
 
-  for (let i = 0; i < 6; i++) {
-    const pt = localPts[Math.floor((i / 6) * n)];
-    const rx = pt.x * 0.55;
-    const rz = pt.z * 0.55;
-    const ry = peakH * 0.5;
+  for (let i = 0; i < 8; i++) {
+    const idx = Math.floor((i / 8) * n);
+    const pt = localPts[idx];
+    const rx = pt.x * 0.56;
+    const rz = pt.z * 0.56;
+    const ry = ringHeights[2][idx];
 
     const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.25, 2.2, 7), trunkMat);
-    trunk.position.set(rx, ry + 1.1, rz);
+    trunk.position.set(rx, ry + 1.0, rz);
     group.add(trunk);
 
-    const crown = new THREE.Mesh(new THREE.DodecahedronGeometry(1.7, 1), crownMat);
-    crown.position.set(rx, ry + 2.9, rz);
+    const crown = new THREE.Mesh(new THREE.DodecahedronGeometry(1.75, 1), crownMat);
+    crown.position.set(rx, ry + 2.8, rz);
     group.add(crown);
   }
 
@@ -2273,7 +2637,7 @@ export function createEbottHill(scene, terrain) {
  * Vytvoří dlažbu náměstí Míru, osmihrannou kašnu se stromy a lavičkami
  * a barokní sousoší Nejsvětější Trojice (morový sloup).
  */
-export function createNamestiMiru(scene, terrain) {
+export function createNamestiMiru(scene, terrain, collisionWorld = null) {
   const group = new THREE.Group();
 
   const stonePavingMat = new THREE.MeshStandardMaterial({
@@ -2281,8 +2645,8 @@ export function createNamestiMiru(scene, terrain) {
     roughness: 0.92,
     side: THREE.DoubleSide,
     polygonOffset: true,
-    polygonOffsetFactor: -2,
-    polygonOffsetUnits: -2
+    polygonOffsetFactor: 1,
+    polygonOffsetUnits: 1
   });
   const graniteMat = new THREE.MeshStandardMaterial({ color: 0x94a3b8, roughness: 0.78 });
   const waterMat = new THREE.MeshStandardMaterial({ color: 0x0ea5e9, roughness: 0.15, metalness: 0.35 });
@@ -2301,7 +2665,17 @@ export function createNamestiMiru(scene, terrain) {
     [15.89335, 49.09424],
     [15.89300, 49.09419]
   ];
-  const plazaPts = plazaWgs84.map(([lon, lat]) => wgs84ToMeters(lon, lat));
+  const rawPlazaPts = plazaWgs84.map(([lon, lat]) => wgs84ToMeters(lon, lat));
+  const plazaPts = [];
+  const edgeSegs = 8;
+  for (let i = 0; i < rawPlazaPts.length; i++) {
+    const a = rawPlazaPts[i];
+    const b = rawPlazaPts[(i + 1) % rawPlazaPts.length];
+    for (let s = 0; s < edgeSegs; s++) {
+      const t = s / edgeSegs;
+      plazaPts.push({ x: a.x + (b.x - a.x) * t, z: a.z + (b.z - a.z) * t });
+    }
+  }
   const shape = new THREE.Shape();
   plazaPts.forEach((p, idx) => {
     if (idx === 0) shape.moveTo(p.x, -p.z);
@@ -2309,29 +2683,54 @@ export function createNamestiMiru(scene, terrain) {
   });
   shape.closePath();
 
-  const plazaCenter = wgs84ToMeters(15.8929, 49.09442);
-  const plazaY = terrain.getSurfaceHeight(plazaCenter.x, plazaCenter.z) + 0.14;
   const plazaGeo = new THREE.ShapeGeometry(shape);
   plazaGeo.rotateX(-Math.PI / 2);
-  plazaGeo.translate(0, plazaY, 0);
+  const plazaPos = plazaGeo.attributes.position;
+  for (let i = 0; i < plazaPos.count; i++) {
+    const vx = plazaPos.getX(i);
+    const vz = plazaPos.getZ(i);
+    plazaPos.setY(i, terrain.getSurfaceHeight(vx, vz) + 0.08);
+  }
+  plazaGeo.computeVertexNormals();
   const plazaMesh = new THREE.Mesh(plazaGeo, stonePavingMat);
   plazaMesh.receiveShadow = true;
+  plazaMesh.renderOrder = 1;
   group.add(plazaMesh);
 
-  // 1b. Parkoviště na východní straně náměstí Míru (mezi ulicí nám. Míru a obslužnou cestou)
+  // 1b. Parkoviště na východní straně náměstí Míru (dělené po mřížce podle povrchu terénu)
   const lotW = 14.5;
   const lotL = 40.0;
   const lotCx = 201.5;
   const lotCz = 7.5;
-  const lotY = terrain.getHeight(lotCx, lotCz) + 0.06;
-  const asphaltMat = new THREE.MeshStandardMaterial({ color: 0x475569, roughness: 0.9, side: THREE.DoubleSide });
-  const lineMat = new THREE.MeshBasicMaterial({ color: 0xf8fafc, side: THREE.DoubleSide });
+  const asphaltMat = new THREE.MeshStandardMaterial({
+    color: 0x475569,
+    roughness: 0.9,
+    side: THREE.DoubleSide,
+    polygonOffset: true,
+    polygonOffsetFactor: -2,
+    polygonOffsetUnits: -2
+  });
+  const lineMat = new THREE.MeshBasicMaterial({
+    color: 0xf8fafc,
+    side: THREE.DoubleSide,
+    polygonOffset: true,
+    polygonOffsetFactor: -3,
+    polygonOffsetUnits: -3
+  });
 
-  const lotGeo = new THREE.PlaneGeometry(lotW, lotL);
+  const lotGeo = new THREE.PlaneGeometry(lotW, lotL, 6, 14);
   lotGeo.rotateX(-Math.PI / 2);
+  const lotPos = lotGeo.attributes.position;
+  for (let i = 0; i < lotPos.count; i++) {
+    const vx = lotCx + lotPos.getX(i);
+    const vz = lotCz + lotPos.getZ(i);
+    lotPos.setY(i, terrain.getSurfaceHeight(vx, vz) + 0.15);
+  }
+  lotGeo.computeVertexNormals();
   const lotMesh = new THREE.Mesh(lotGeo, asphaltMat);
-  lotMesh.position.set(lotCx, lotY, lotCz);
+  lotMesh.position.set(lotCx, 0, lotCz);
   lotMesh.receiveShadow = true;
+  lotMesh.renderOrder = 2;
   group.add(lotMesh);
 
   // Vodorovné parkovací čáry pro obě řady stání
@@ -2340,14 +2739,15 @@ export function createNamestiMiru(scene, terrain) {
       const lineGeo = new THREE.PlaneGeometry(4.4, 0.14);
       lineGeo.rotateX(-Math.PI / 2);
       const line = new THREE.Mesh(lineGeo, lineMat);
-      line.position.set(lx, lotY + 0.02, z);
+      line.position.set(lx, terrain.getSurfaceHeight(lx, z) + 0.17, z);
+      line.renderOrder = 3;
       group.add(line);
     }
   }
 
   // 2. Osmihranná kamenná kašna (přesně na místě way/1205163378) se 4 stromy a lavičkami
   const fountainPos = wgs84ToMeters(15.892989, 49.094367);
-  const fy = terrain.getHeight(fountainPos.x, fountainPos.z);
+  const fy = terrain.getSurfaceHeight(fountainPos.x, fountainPos.z);
 
   const fWall = new THREE.Mesh(new THREE.CylinderGeometry(3.2, 3.4, 0.85, 8), graniteMat);
   fWall.position.set(fountainPos.x, fy + 0.425, fountainPos.z);
@@ -2363,10 +2763,25 @@ export function createNamestiMiru(scene, terrain) {
   fPillar.position.set(fountainPos.x, fy + 0.95, fountainPos.z);
   group.add(fPillar);
 
+  if (collisionWorld) {
+    const fPts = [];
+    for (let i = 0; i < 8; i++) {
+      const a = (i / 8) * Math.PI * 2;
+      fPts.push({ x: fountainPos.x + Math.cos(a) * 3.4, z: fountainPos.z + Math.sin(a) * 3.4 });
+    }
+    collisionWorld.addBuilding({
+      minX: fountainPos.x - 3.4,
+      maxX: fountainPos.x + 3.4,
+      minZ: fountainPos.z - 3.4,
+      maxZ: fountainPos.z + 3.4,
+      points: fPts
+    });
+  }
+
   for (const [dx, dz] of [[-5.2, -5.2], [5.2, -5.2], [-5.2, 5.2], [5.2, 5.2]]) {
     const tx = fountainPos.x + dx;
     const tz = fountainPos.z + dz;
-    const ty = terrain.getHeight(tx, tz);
+    const ty = terrain.getSurfaceHeight(tx, tz);
     const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.25, 2.8, 7), trunkMat);
     trunk.position.set(tx, ty + 1.4, tz);
     group.add(trunk);
@@ -2374,6 +2789,11 @@ export function createNamestiMiru(scene, terrain) {
     crown.position.set(tx, ty + 3.8, tz);
     crown.castShadow = true;
     group.add(crown);
+
+    if (collisionWorld) {
+      const r = 0.35;
+      collisionWorld.addBuilding({ minX: tx - r, maxX: tx + r, minZ: tz - r, maxZ: tz + r });
+    }
   }
 
   for (const [bx, bz, rot] of [
@@ -2386,11 +2806,27 @@ export function createNamestiMiru(scene, terrain) {
     bench.position.set(fountainPos.x + bx, fy + 0.35, fountainPos.z + bz);
     bench.rotation.y = rot;
     group.add(bench);
+
+    if (collisionWorld) {
+      const hw = rot === 0 ? 1.0 : 0.33;
+      const hd = rot === 0 ? 0.33 : 1.0;
+      const cxB = fountainPos.x + bx;
+      const czB = fountainPos.z + bz;
+      collisionWorld.addBuilding({ minX: cxB - hw, maxX: cxB + hw, minZ: czB - hd, maxZ: czB + hd });
+    }
   }
 
   // 3. Sousoší Nejsvětější Trojice (morový sloup se dvěma sloupy)
   const colPos = wgs84ToMeters(15.89242, 49.09434);
-  const cy = terrain.getHeight(colPos.x, colPos.z);
+  const cy = terrain.getSurfaceHeight(colPos.x, colPos.z);
+  if (collisionWorld) {
+    collisionWorld.addBuilding({
+      minX: colPos.x - 2.3,
+      maxX: colPos.x + 2.3,
+      minZ: colPos.z - 1.7,
+      maxZ: colPos.z + 1.7
+    });
+  }
   const colGroup = new THREE.Group();
   colGroup.position.set(colPos.x, cy, colPos.z);
 
@@ -2711,4 +3147,336 @@ export function createKostelInteriorScene() {
     rx,
     rz
   };
+}
+
+/**
+ * Sportovní areál Jaroměřice nad Rokytnou (atletický ovál, fotbalové hřiště a hřiště u Legionářské).
+ */
+export function createSportovniAreal(scene, terrain, collisionWorld = null) {
+  const group = new THREE.Group();
+
+  // Posunuto do volného zeleného prostoru mimo silnici
+  const cx = -351.0;
+  const cz = 8.5;
+  const pitchL = 104.97;
+  const pitchW = 59.22;
+  const ang = 0.625875;
+  const cosA = Math.cos(ang);
+  const sinA = Math.sin(ang);
+
+  const toWorld = (lx, lz) => ({
+    x: cx + lx * cosA - lz * sinA,
+    z: cz + lx * sinA + lz * cosA
+  });
+
+  const halfL = pitchL / 2; // 52.485
+  const rIn = pitchW / 2 + 1.2; // 30.81
+  const rOut = rIn + 6.8; // 37.61
+
+  // 1. Tartanová běžecká dráha s bílými pruhy
+  const trackCanvas = document.createElement('canvas');
+  trackCanvas.width = 512;
+  trackCanvas.height = 128;
+  const tctx = trackCanvas.getContext('2d');
+  tctx.fillStyle = '#a63a2b';
+  tctx.fillRect(0, 0, 512, 128);
+  tctx.fillStyle = 'rgba(255,255,255,0.82)';
+  for (let lane = 0; lane <= 6; lane++) {
+    const y = Math.round((lane / 6) * 124) + 1;
+    tctx.fillRect(0, y, 512, lane === 0 || lane === 6 ? 3 : 2);
+  }
+  const trackTex = new THREE.CanvasTexture(trackCanvas);
+  trackTex.wrapS = THREE.RepeatWrapping;
+  trackTex.repeat.set(16, 1);
+  trackTex.colorSpace = THREE.SRGBColorSpace;
+
+  const trackMat = new THREE.MeshStandardMaterial({
+    map: trackTex,
+    roughness: 0.88,
+    side: THREE.DoubleSide,
+    polygonOffset: true,
+    polygonOffsetFactor: -1,
+    polygonOffsetUnits: -1
+  });
+
+  // Vygenerujeme plynulý uzavřený stadionový pás po obvodu dráhy (přizpůsobený terénu)
+  const perimeterPts = [];
+  const straightSegs = 12;
+  const arcSegs = 24;
+  // Horní rovinka (+Z)
+  for (let i = 0; i < straightSegs; i++) {
+    const lx = -halfL + (i / straightSegs) * pitchL;
+    perimeterPts.push({ cx: lx, cz: 0, nx: 0, nz: 1, u: i / straightSegs });
+  }
+  // Pravý oblouk (+X)
+  for (let i = 0; i < arcSegs; i++) {
+    const a = Math.PI / 2 - (i / arcSegs) * Math.PI;
+    perimeterPts.push({ cx: halfL, cz: 0, nx: Math.cos(a), nz: Math.sin(a), u: 1 + i / arcSegs });
+  }
+  // Dolní rovinka (-Z)
+  for (let i = 0; i < straightSegs; i++) {
+    const lx = halfL - (i / straightSegs) * pitchL;
+    perimeterPts.push({ cx: lx, cz: 0, nx: 0, nz: -1, u: 2 + i / straightSegs });
+  }
+  // Levý oblouk (-X)
+  for (let i = 0; i < arcSegs; i++) {
+    const a = -Math.PI / 2 - (i / arcSegs) * Math.PI;
+    perimeterPts.push({ cx: -halfL, cz: 0, nx: Math.cos(a), nz: Math.sin(a), u: 3 + i / arcSegs });
+  }
+
+  const nP = perimeterPts.length;
+  const trackPos = [];
+  const trackUv = [];
+  const trackIdx = [];
+  for (let i = 0; i <= nP; i++) {
+    const pt = perimeterPts[i % nP];
+    const uVal = i === nP ? 4 : pt.u;
+    const inW = toWorld(pt.cx + pt.nx * rIn, pt.cz + pt.nz * rIn);
+    const outW = toWorld(pt.cx + pt.nx * rOut, pt.cz + pt.nz * rOut);
+    trackPos.push(inW.x, terrain.getSurfaceHeight(inW.x, inW.z) + 0.08, inW.z);
+    trackPos.push(outW.x, terrain.getSurfaceHeight(outW.x, outW.z) + 0.08, outW.z);
+    trackUv.push(uVal, 0, uVal, 1);
+  }
+  for (let i = 0; i < nP; i++) {
+    const a = i * 2;
+    const b = a + 1;
+    const c = a + 2;
+    const d = a + 3;
+    trackIdx.push(a, b, c, b, d, c);
+  }
+  const trackGeo = new THREE.BufferGeometry();
+  trackGeo.setAttribute('position', new THREE.Float32BufferAttribute(trackPos, 3));
+  trackGeo.setAttribute('uv', new THREE.Float32BufferAttribute(trackUv, 2));
+  trackGeo.setIndex(trackIdx);
+  trackGeo.computeVertexNormals();
+  const trackMesh = new THREE.Mesh(trackGeo, trackMat);
+  trackMesh.receiveShadow = true;
+  trackMesh.renderOrder = 2;
+  group.add(trackMesh);
+
+  // 2. Šedomodré půlkruhové sektory za brankami
+  const dZoneMat = new THREE.MeshStandardMaterial({
+    color: 0x64748b,
+    roughness: 0.9,
+    side: THREE.DoubleSide,
+    polygonOffset: true,
+    polygonOffsetFactor: -2,
+    polygonOffsetUnits: -2
+  });
+  for (const side of [-1, 1]) {
+    const dPos = [];
+    const dIdx = [];
+    const cW = toWorld(side * halfL, 0);
+    dPos.push(cW.x, terrain.getSurfaceHeight(cW.x, cW.z) + 0.095, cW.z);
+    for (let i = 0; i <= arcSegs; i++) {
+      const a = side === 1
+        ? -Math.PI / 2 + (i / arcSegs) * Math.PI
+        : Math.PI / 2 + (i / arcSegs) * Math.PI;
+      const pW = toWorld(side * halfL + Math.cos(a) * rIn, Math.sin(a) * rIn);
+      dPos.push(pW.x, terrain.getSurfaceHeight(pW.x, pW.z) + 0.095, pW.z);
+    }
+    for (let i = 1; i <= arcSegs; i++) {
+      dIdx.push(0, i, i + 1);
+    }
+    const dGeo = new THREE.BufferGeometry();
+    dGeo.setAttribute('position', new THREE.Float32BufferAttribute(dPos, 3));
+    dGeo.setIndex(dIdx);
+    dGeo.computeVertexNormals();
+    const dMesh = new THREE.Mesh(dGeo, dZoneMat);
+    dMesh.receiveShadow = true;
+    dMesh.renderOrder = 3;
+    group.add(dMesh);
+  }
+
+  // 3. Fotbalové hřiště uvnitř oválu s pruhy trávy a bílým lajnováním
+  const pitchCanvas = document.createElement('canvas');
+  pitchCanvas.width = 1024;
+  pitchCanvas.height = 512;
+  const pctx = pitchCanvas.getContext('2d');
+  for (let i = 0; i < 16; i++) {
+    pctx.fillStyle = i % 2 === 0 ? '#3f7d3a' : '#4a8b44';
+    pctx.fillRect(i * 64, 0, 64, 512);
+  }
+  pctx.strokeStyle = 'rgba(255,255,255,0.92)';
+  pctx.lineWidth = 5;
+  const m = 18;
+  pctx.strokeRect(m, m, 1024 - m * 2, 512 - m * 2);
+  // Středová čára a kruh
+  pctx.beginPath();
+  pctx.moveTo(512, m);
+  pctx.lineTo(512, 512 - m);
+  pctx.stroke();
+  pctx.beginPath();
+  pctx.arc(512, 256, 72, 0, Math.PI * 2);
+  pctx.stroke();
+  pctx.fillStyle = '#ffffff';
+  pctx.beginPath();
+  pctx.arc(512, 256, 6, 0, Math.PI * 2);
+  pctx.fill();
+  // Pokutová území a malá vápna
+  for (const s of [-1, 1]) {
+    const xBase = s === -1 ? m : 1024 - m;
+    pctx.strokeRect(s === -1 ? xBase : xBase - 145, 256 - 140, 145, 280);
+    pctx.strokeRect(s === -1 ? xBase : xBase - 52, 256 - 68, 52, 136);
+    pctx.beginPath();
+    pctx.arc(xBase - s * 98, 256, 56, s === -1 ? -0.65 : Math.PI - 0.65, s === -1 ? 0.65 : Math.PI + 0.65);
+    pctx.stroke();
+  }
+  const pitchTex = new THREE.CanvasTexture(pitchCanvas);
+  pitchTex.colorSpace = THREE.SRGBColorSpace;
+  const pitchMat = new THREE.MeshStandardMaterial({
+    map: pitchTex,
+    roughness: 0.9,
+    side: THREE.DoubleSide,
+    polygonOffset: true,
+    polygonOffsetFactor: -3,
+    polygonOffsetUnits: -3
+  });
+
+  const pitchGeo = new THREE.PlaneGeometry(pitchL, pitchW, 16, 10);
+  pitchGeo.rotateX(-Math.PI / 2);
+  const pPos = pitchGeo.attributes.position;
+  for (let i = 0; i < pPos.count; i++) {
+    const lx = pPos.getX(i);
+    const lz = pPos.getZ(i);
+    const wPos = toWorld(lx, lz);
+    pPos.setXYZ(i, wPos.x, terrain.getSurfaceHeight(wPos.x, wPos.z) + 0.11, wPos.z);
+  }
+  pitchGeo.computeVertexNormals();
+  const pitchMesh = new THREE.Mesh(pitchGeo, pitchMat);
+  pitchMesh.receiveShadow = true;
+  pitchMesh.renderOrder = 4;
+  group.add(pitchMesh);
+
+  // 4. Fotbalové branky na obou koncích hřiště
+  const goalMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.35 });
+  const netMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.8, transparent: true, opacity: 0.45, side: THREE.DoubleSide });
+  for (const side of [-1, 1]) {
+    const gw = 7.32;
+    const gh = 2.44;
+    const gd = 1.6;
+    const gPos = toWorld(side * (halfL - 0.6), 0);
+    const gy = terrain.getSurfaceHeight(gPos.x, gPos.z) + 0.11;
+    const goalGroup = new THREE.Group();
+    goalGroup.position.set(gPos.x, gy, gPos.z);
+    goalGroup.rotation.y = -ang + (side === 1 ? 0 : Math.PI);
+
+    for (const ps of [-1, 1]) {
+      const post = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.08, gh, 8), goalMat);
+      post.position.set(0, gh / 2, ps * (gw / 2));
+      goalGroup.add(post);
+    }
+    const crossbar = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.08, gw + 0.16, 8), goalMat);
+    crossbar.rotation.x = Math.PI / 2;
+    crossbar.position.set(0, gh, 0);
+    goalGroup.add(crossbar);
+
+    const netBack = new THREE.Mesh(new THREE.PlaneGeometry(gw, gh), netMat);
+    netBack.rotation.y = Math.PI / 2;
+    netBack.position.set(gd, gh / 2, 0);
+    goalGroup.add(netBack);
+    group.add(goalGroup);
+  }
+
+  // 5. Dětské hřiště v trojúhelníku na jihozápadní straně u Legionářské
+  const playPadMat = new THREE.MeshStandardMaterial({
+    color: 0xd6c7a9,
+    roughness: 0.92,
+    side: THREE.DoubleSide,
+    polygonOffset: true,
+    polygonOffsetFactor: -1,
+    polygonOffsetUnits: -1
+  });
+  const playRingMat = new THREE.MeshStandardMaterial({
+    color: 0xe7dcc3,
+    roughness: 0.9,
+    side: THREE.DoubleSide,
+    polygonOffset: true,
+    polygonOffsetFactor: -2,
+    polygonOffsetUnits: -2
+  });
+  const triLocal = [
+    [-108, -10],
+    [-91, -18],
+    [-94, 14]
+  ];
+  const triShape = new THREE.Shape();
+  triLocal.forEach(([lx, lz], idx) => {
+    const wp = toWorld(lx, lz);
+    if (idx === 0) triShape.moveTo(wp.x, -wp.z);
+    else triShape.lineTo(wp.x, -wp.z);
+  });
+  triShape.closePath();
+  const triGeo = new THREE.ShapeGeometry(triShape);
+  triGeo.rotateX(-Math.PI / 2);
+  const triPos = triGeo.attributes.position;
+  for (let i = 0; i < triPos.count; i++) {
+    triPos.setY(i, terrain.getSurfaceHeight(triPos.getX(i), triPos.getZ(i)) + 0.06);
+  }
+  triGeo.computeVertexNormals();
+  const triMesh = new THREE.Mesh(triGeo, playPadMat);
+  triMesh.receiveShadow = true;
+  group.add(triMesh);
+
+  for (const [lx, lz, rad] of [[-98, -6, 3.6], [-96, 3, 4.4]]) {
+    const wp = toWorld(lx, lz);
+    const ringGeo = new THREE.CircleGeometry(rad, 20);
+    ringGeo.rotateX(-Math.PI / 2);
+    const ringMesh = new THREE.Mesh(ringGeo, playRingMat);
+    ringMesh.position.set(wp.x, terrain.getSurfaceHeight(wp.x, wp.z) + 0.08, wp.z);
+    group.add(ringMesh);
+  }
+
+  // 6. Malá tribuna a střídačky podél rovinky
+  const standMat = new THREE.MeshStandardMaterial({ color: 0x94a3b8, roughness: 0.75 });
+  const roofBenchMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.6 });
+  for (const [lx, lz, len, w, h] of [
+    [0, rOut + 3.2, 34, 3.6, 2.2],
+    [-18, -(rOut + 2.4), 6.0, 1.8, 2.1],
+    [18, -(rOut + 2.4), 6.0, 1.8, 2.1]
+  ]) {
+    const wp = toWorld(lx, lz);
+    const wy = terrain.getSurfaceHeight(wp.x, wp.z);
+    const stand = new THREE.Mesh(new THREE.BoxGeometry(len, h, w), standMat);
+    stand.position.set(wp.x, wy + h / 2, wp.z);
+    stand.rotation.y = -ang;
+    stand.castShadow = true;
+    stand.receiveShadow = true;
+    group.add(stand);
+
+    const roof = new THREE.Mesh(new THREE.BoxGeometry(len + 0.4, 0.25, w + 0.5), roofBenchMat);
+    roof.position.set(wp.x, wy + h + 0.15, wp.z);
+    roof.rotation.y = -ang;
+    group.add(roof);
+
+    if (collisionWorld) {
+      const hl = len / 2;
+      const hw = w / 2;
+      const pts = [
+        toWorld(lx - hl, lz - hw),
+        toWorld(lx + hl, lz - hw),
+        toWorld(lx + hl, lz + hw),
+        toWorld(lx - hl, lz + hw)
+      ];
+      let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
+      for (const p of pts) {
+        if (p.x < minX) minX = p.x;
+        if (p.x > maxX) maxX = p.x;
+        if (p.z < minZ) minZ = p.z;
+        if (p.z > maxZ) maxZ = p.z;
+      }
+      collisionWorld.addBuilding({
+        minX,
+        maxX,
+        minZ,
+        maxZ,
+        minY: wy - 0.5,
+        maxY: wy + h + 0.5,
+        points: pts
+      });
+    }
+  }
+
+  scene.add(group);
+  return group;
 }

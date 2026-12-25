@@ -21,7 +21,8 @@ export function getFacadeTexture(style = 'house') {
     apartments: { wall: '#f1f5f9', trim: '#ffffff', window: '#1e293b', glass: '#475569', plinth: '#64748b' },
     industrial: { wall: '#cbd5e1', trim: '#e2e8f0', window: '#1e293b', glass: '#334155', plinth: '#475569' },
     garage: { wall: '#e7e5e4', trim: '#f5f5f4', window: '#292524', glass: '#57534e', plinth: '#78716c' },
-    hotel_opera: { wall: '#d5cebc', trim: '#f8fafc', window: '#1e293b', glass: '#4b6178', plinth: '#bfb7a3' }
+    hotel_opera: { wall: '#d5cebc', trim: '#f8fafc', window: '#1e293b', glass: '#4b6178', plinth: '#bfb7a3' },
+    radnice: { wall: '#d6d0c4', trim: '#efe9da', window: '#1e293b', glass: '#3b4e63', plinth: '#a8a29e' }
   };
 
   const p = palettes[style] || palettes.house;
@@ -92,6 +93,38 @@ export function getFacadeTexture(style = 'house') {
     // Parapetní plech
     ctx.fillStyle = '#9ca3af';
     ctx.fillRect(0, winY + winH + 6, 256, 6);
+  } else if (style === 'radnice') {
+    // Funkcionalistická fasáda Radnice přímo jako textura budovy (bez nalepených desek)
+    ctx.fillStyle = p.plinth;
+    ctx.fillRect(0, 224, 256, 32);
+    ctx.fillStyle = 'rgba(0,0,0,0.08)';
+    ctx.fillRect(0, 222, 256, 3);
+
+    // Svislá funkcionalistická okna se světlým lemováním a hnědým dřevěným detailem
+    for (const wx of [26, 98, 170]) {
+      ctx.fillStyle = p.trim;
+      ctx.fillRect(wx - 5, 42, 66, 132);
+      ctx.fillStyle = '#8b5e34';
+      ctx.fillRect(wx - 2, 45, 60, 126);
+
+      const grad = ctx.createLinearGradient(wx, 48, wx + 54, 168);
+      grad.addColorStop(0, p.glass);
+      grad.addColorStop(1, p.window);
+      ctx.fillStyle = grad;
+      ctx.fillRect(wx + 2, 48, 52, 120);
+
+      // Členění funkcionalistického okna
+      ctx.fillStyle = p.trim;
+      ctx.fillRect(wx + 26, 48, 4, 120);
+      ctx.fillRect(wx + 2, 102, 52, 4);
+    }
+
+    // Decentní modrá úřední deska integrovaná v soklu pod prostředním oknem
+    ctx.fillStyle = '#1d4ed8';
+    ctx.fillRect(96, 188, 64, 26);
+    ctx.strokeStyle = '#f8fafc';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(96, 188, 64, 26);
   } else {
     // Spodní římsa / mezipatrový pás
     ctx.fillStyle = p.plinth;

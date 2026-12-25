@@ -47,6 +47,7 @@ export class TrafficSystem {
   update(dt) {
     for (const a of this.agents) {
       if (a.entity.occupied || a.entity.takenByPlayer) continue;
+      if (a.entity.stunTimer > 0) continue;
 
       const pts = a.path;
       const nextIdx = a.segIdx + a.dir;
@@ -78,13 +79,14 @@ export class TrafficSystem {
 
       const x = p0.x + dx * a.t + laneX;
       const z = p0.z + dz * a.t + laneZ;
-      const y = this.terrain.getHeight(x, z);
-      const yAhead = this.terrain.getHeight(x + ux * 1.5, z + uz * 1.5);
+      const y = this.terrain.getSurfaceHeight(x, z) + 0.24;
+      const yAhead = this.terrain.getSurfaceHeight(x + ux * 1.5, z + uz * 1.5) + 0.24;
       const heading = Math.atan2(-ux, -uz);
 
       a.entity.position.set(x, y, z);
       a.entity.heading = heading;
-      a.entity.mesh.position.set(x, y + 0.12, z);
+      a.entity.trafficSpeed = a.speed;
+      a.entity.mesh.position.set(x, y, z);
       a.entity.mesh.rotation.order = 'YXZ';
       a.entity.mesh.rotation.y = heading;
       a.entity.mesh.rotation.x = Math.atan2(yAhead - y, 1.5);
