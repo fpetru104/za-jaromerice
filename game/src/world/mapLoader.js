@@ -72,6 +72,50 @@ export async function loadMapWorld(scene, terrain, collisionWorld) {
     throw new Error('Nepodařilo se načíst map.geojson ani export.geojson');
   }
 
+  // Nejprve vyhloubíme koryta všech vodních toků v terénu, aby hladina ležela pod úrovní mostů a břehů
+  const waterwayCarves = [];
+  for (const feature of geojson.features) {
+    const props = feature.properties || {};
+    const geom = feature.geometry;
+    if (geom?.type === 'LineString' && props.waterway && geom.coordinates?.length >= 2) {
+      const isRiver = props.waterway === 'river';
+      const halfWidth = isRiver ? 5.5 : 2.1;
+      const bankWidth = isRiver ? 3.2 : 2.2;
+      const depth = isRiver ? 1.45 : 0.95;
+      const pts = geom.coordinates.map(([lon, lat]) => wgs84ToMeters(lon, lat));
+      const segs = [];
+      let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
+      for (let i = 0; i < pts.length; i++) {
+        const p = pts[i];
+        if (p.x < minX) minX = p.x;
+        if (p.x > maxX) maxX = p.x;
+        if (p.z < minZ) minZ = p.z;
+        if (p.z > maxZ) maxZ = p.z;
+        if (i < pts.length - 1) {
+          const q = pts[i + 1];
+          const dx = q.x - p.x;
+          const dz = q.z - p.z;
+          const lenSq = dx * dx + dz * dz;
+          if (lenSq > 1e-4) segs.push({ ax: p.x, az: p.z, dx, dz, lenSq });
+        }
+      }
+      if (segs.length > 0) {
+        const pad = halfWidth + bankWidth + 2;
+        waterwayCarves.push({
+          minX: minX - pad,
+          maxX: maxX + pad,
+          minZ: minZ - pad,
+          maxZ: maxZ + pad,
+          halfWidth,
+          bankWidth,
+          depth,
+          segs
+        });
+      }
+    }
+  }
+  terrain.setWaterways(waterwayCarves);
+
   const wallGeomsByStyle = new Map();
   const roofGeomsByStyle = new Map();
   const ortofotoRoofGeoms = [];
@@ -317,9 +361,11 @@ export async function loadMapWorld(scene, terrain, collisionWorld) {
         }
       }
     } else if (geom.type === 'LineString' && props.waterway) {
-      const width = props.waterway === 'river' ? 11.0 : 4.2;
+      const isRiver = props.waterway === 'river';
+      const width = isRiver ? 11.0 : 4.2;
+      const waterDepthOffset = isRiver ? 0.55 : 0.42;
       const pts = geom.coordinates.map(([lon, lat]) => wgs84ToMeters(lon, lat));
-      const ribbon = createRibbonGeometry(pts, width, 0.22, terrain);
+      const ribbon = createRibbonGeometry(pts, width, waterDepthOffset, terrain);
       if (ribbon) {
         waterGeoms.push(ribbon);
         waterCount++;

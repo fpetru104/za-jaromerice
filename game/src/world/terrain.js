@@ -17,6 +17,58 @@ export class TerrainSystem {
     this.meshSegments = 0;
     this.meshHeights = null;
     this.bridges = [];
+    this.waterways = [];
+  }
+
+  /**
+   * Zaregistruje vodní toky pro vyhloubení koryta v terénu.
+   */
+  setWaterways(waterways) {
+    this.waterways = waterways || [];
+    this.updateGeometry();
+  }
+
+  /**
+   * Vypočítá zahloubení koryta v bodě (x, z). Vrací { depth, bankT }.
+   */
+  getWaterwayCarve(x, z) {
+    if (!this.waterways.length) return { depth: 0, bankT: 0 };
+    let maxDepth = 0;
+    let maxBankT = 0;
+
+    for (let i = 0; i < this.waterways.length; i++) {
+      const w = this.waterways[i];
+      if (x < w.minX || x > w.maxX || z < w.minZ || z > w.maxZ) continue;
+
+      let minDistSq = Infinity;
+      for (let s = 0; s < w.segs.length; s++) {
+        const seg = w.segs[s];
+        const px = x - seg.ax;
+        const pz = z - seg.az;
+        const t = Math.max(0, Math.min(1, (px * seg.dx + pz * seg.dz) / seg.lenSq));
+        const cx = seg.ax + t * seg.dx;
+        const cz = seg.az + t * seg.dz;
+        const dSq = (x - cx) * (x - cx) + (z - cz) * (z - cz);
+        if (dSq < minDistSq) minDistSq = dSq;
+      }
+
+      const outerR = w.halfWidth + w.bankWidth;
+      if (minDistSq < outerR * outerR) {
+        const dist = Math.sqrt(minDistSq);
+        let factor = 0;
+        if (dist <= w.halfWidth) {
+          factor = 1;
+        } else {
+          const u = (dist - w.halfWidth) / w.bankWidth;
+          // Hladký S-profil břehu koryta
+          factor = 1 - (u * u * (3 - 2 * u));
+        }
+        const d = factor * w.depth;
+        if (d > maxDepth) maxDepth = d;
+        if (factor > maxBankT) maxBankT = factor;
+      }
+    }
+    return { depth: maxDepth, bankT: maxBankT };
   }
 
   /**
@@ -77,29 +129,35 @@ export class TerrainSystem {
   getHeight(x, z) {
     if (!this.enabled) return 0;
 
+    let baseH;
     if (this.grid) {
-      return this.sampleGrid(x, z);
+      baseH = this.sampleGrid(x, z);
+    } else {
+      // Analytický profil údolí řeky Rokytné:
+      // Řeka protéká zhruba ze SZ na JV přes střed (x ≈ 120, z ≈ 80)
+      const valleyDist = Math.abs((x - 100) * 0.65 + (z - 40) * 0.76);
+      const valleyRise = Math.min(26, Math.pow(valleyDist / 260, 1.45) * 9.5);
+
+      // Jemné zvlnění terénu Vysočiny
+      const hills =
+        Math.sin(x * 0.0032) * Math.cos(z * 0.0028) * 3.8 +
+        Math.sin((x + z) * 0.0065) * 1.4;
+
+      // Centrum města (náměstí a zámek) držíme mírně vyrovnané
+      const centerDist = Math.hypot(x, z);
+      const centerFlatten = Math.min(1, Math.max(0.15, (centerDist - 120) / 350));
+
+      // Zelený kopec Hora Ebott v okruhu cesty (49.10018° N, 15.88388° E)
+      const ebottDistSq = (x - EBOTT_POS.x) ** 2 + (z - EBOTT_POS.z) ** 2;
+      const ebottHill = 11.0 * Math.exp(-ebottDistSq / (2 * 10 * 10));
+
+      baseH = (valleyRise + hills) * centerFlatten + ebottHill;
     }
 
-    // Analytický profil údolí řeky Rokytné:
-    // Řeka protéká zhruba ze SZ na JV přes střed (x ≈ 120, z ≈ 80)
-    const valleyDist = Math.abs((x - 100) * 0.65 + (z - 40) * 0.76);
-    const valleyRise = Math.min(26, Math.pow(valleyDist / 260, 1.45) * 9.5);
-
-    // Jemné zvlnění terénu Vysočiny
-    const hills =
-      Math.sin(x * 0.0032) * Math.cos(z * 0.0028) * 3.8 +
-      Math.sin((x + z) * 0.0065) * 1.4;
-
-    // Centrum města (náměstí a zámek) držíme mírně vyrovnané
-    const centerDist = Math.hypot(x, z);
-    const centerFlatten = Math.min(1, Math.max(0.15, (centerDist - 120) / 350));
-
-    // Zelený kopec Hora Ebott v okruhu cesty (49.10018° N, 15.88388° E)
-    const ebottDistSq = (x - EBOTT_POS.x) ** 2 + (z - EBOTT_POS.z) ** 2;
-    const ebottHill = 11.0 * Math.exp(-ebottDistSq / (2 * 10 * 10));
-
-    return (valleyRise + hills) * centerFlatten + ebottHill;
+    if (this.waterways.length) {
+      baseH -= this.getWaterwayCarve(x, z).depth;
+    }
+    return baseH;
   }
 
   sampleGrid(x, z) {
@@ -246,9 +304,20 @@ export class TerrainSystem {
         this.meshHeights[i] = y;
       }
 
-      // Barevné stínování podle výšky (údolí zelenější, kopce světlejší)
+      // Barevné stínování podle výšky (údolí zelenější, kopce světlejší) + kamenitý břeh v korytech
       const t = Math.max(0, Math.min(1, y / 75));
-      color.setRGB(0.32 + t * 0.14, 0.48 + t * 0.1, 0.26 + t * 0.08);
+      let r = 0.32 + t * 0.14;
+      let g = 0.48 + t * 0.1;
+      let b = 0.26 + t * 0.08;
+      if (this.waterways.length) {
+        const bankT = this.getWaterwayCarve(x, z).bankT;
+        if (bankT > 0.05) {
+          r = r * (1 - bankT) + 0.36 * bankT;
+          g = g * (1 - bankT) + 0.33 * bankT;
+          b = b * (1 - bankT) + 0.28 * bankT;
+        }
+      }
+      color.setRGB(r, g, b);
       colors[i * 3] = color.r;
       colors[i * 3 + 1] = color.g;
       colors[i * 3 + 2] = color.b;
