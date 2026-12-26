@@ -17,6 +17,7 @@
           <span id="mode-badge" class="badge">Chůze</span>
           <span id="speed-text">0 km/h</span>
           <span id="coords-text">49.0945° N, 15.8905° E</span>
+          <button id="map-open-btn" class="map-open-btn" type="button">Mapa [M]</button>
         </div>
       </div>
 
@@ -56,18 +57,31 @@
         <div><strong>Klikni do scény</strong>: zamknout myš (rozhlížení)</div>
         <div><strong>W A S D</strong>: pohyb / jízda | <strong>Shift</strong>: sprint / plyn+</div>
         <div><strong>Mezerník</strong>: skok / brzda | <strong>2× Mezerník</strong>: létání (<strong>C/Ctrl</strong> dolů) | <strong>E</strong>: auto</div>
-        <div><strong>Kolečko myši</strong>: přiblížení kamery | <strong>T</strong>: terén | <strong>O</strong>: ČÚZK ortofoto | <strong>M</strong>: Mapillary ulice</div>
+        <div><strong>Kolečko myši</strong>: přiblížení kamery | <strong>T</strong>: terén | <strong>O</strong>: ČÚZK ortofoto | <strong>M</strong>: Mapa &amp; teleporty</div>
       </div>
 
       <button id="interior-btn" class="interior-btn hidden"></button>
 
-      <div id="mapillary-panel" class="panel bottom-right hidden">
-        <div class="mapillary-header">
-          <span>Mapillary – pohled z ulice</span>
-          <button id="mapillary-close" title="Zavřít (M)">×</button>
+      <!-- Interaktivní mapa s teleporty (M) -->
+      <div id="map-modal" class="map-modal hidden">
+        <div class="map-card">
+          <div class="map-header">
+            <span>Mapa Jaroměřic &amp; okolí – klikni pro teleport</span>
+            <div class="map-header-actions">
+              <button id="map-zoom-city" class="map-chip active" type="button">Město</button>
+              <button id="map-zoom-region" class="map-chip" type="button">Celý region</button>
+              <button id="map-close-btn" class="map-close-btn" title="Zavřít (M)">×</button>
+            </div>
+          </div>
+          <canvas id="map-canvas"></canvas>
+          <div class="map-footer">
+            <span><i class="dot dot-landmark"></i>Památky</span>
+            <span><i class="dot dot-district"></i>Místní části</span>
+            <span><i class="dot dot-village"></i>Okolní obce</span>
+            <span><i class="dot dot-player"></i>Ty</span>
+            <span class="map-tip">Klikni na špendlík nebo kamkoliv do mapy • Kolečko: zoom • Tažení: posun</span>
+          </div>
         </div>
-        <img id="mapillary-img" alt="Mapillary snímek ulice" />
-        <div id="mapillary-meta"></div>
       </div>
 
       <!-- Dotykové ovládání pro mobily a tablety -->

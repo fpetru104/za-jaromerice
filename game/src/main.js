@@ -2,7 +2,6 @@ import * as THREE from 'three';
 import { TerrainSystem } from './world/terrain.js';
 import { loadMapWorld } from './world/mapLoader.js';
 import { createChateauPark } from './world/park.js';
-import { createMapillaryLayer } from './world/mapillary.js';
 import { createBuildingLabel } from './world/textures.js';
 import { LANDMARK_LOCATIONS, createEbottHill, createNamestiMiru, createSportovniAreal, createKostelInteriorScene } from './world/landmarks.js';
 import { wgs84ToMeters, metersToWgs84 } from './world/geo.js';
@@ -16,10 +15,12 @@ const statusEl = document.getElementById('status-text');
 const modeBadgeEl = document.getElementById('mode-badge');
 const speedEl = document.getElementById('speed-text');
 const coordsEl = document.getElementById('coords-text');
-const mapillaryPanelEl = document.getElementById('mapillary-panel');
-const mapillaryImgEl = document.getElementById('mapillary-img');
-const mapillaryMetaEl = document.getElementById('mapillary-meta');
-const mapillaryCloseEl = document.getElementById('mapillary-close');
+const mapOpenBtnEl = document.getElementById('map-open-btn');
+const mapModalEl = document.getElementById('map-modal');
+const mapCanvasEl = document.getElementById('map-canvas');
+const mapCloseBtnEl = document.getElementById('map-close-btn');
+const mapZoomCityEl = document.getElementById('map-zoom-city');
+const mapZoomRegionEl = document.getElementById('map-zoom-region');
 const interiorBtnEl = document.getElementById('interior-btn');
 
 // Scéna, kamera, renderer
@@ -159,14 +160,237 @@ interiorBtnEl?.addEventListener('click', () => {
 });
 let mapStats = null;
 let trafficSystem = null;
-let mapillaryLayer = null;
-let mapillaryActive = false;
+let mapOpen = false;
 let lastSpacePress = 0;
 
-mapillaryCloseEl?.addEventListener('click', () => {
-  mapillaryActive = false;
-  mapillaryPanelEl?.classList.add('hidden');
+const mapView = { cx: 40, cz: 30, scale: 0.42 }; // px per meter
+
+const teleportToWorld = (x, z) => {
+  if (inChurchInterior) exitChurchInterior();
+  if (activeCar) {
+    activeCar.position.set(x, 0, z);
+    activeCar.speed = 0;
+    activeCar.snapToTerrain();
+  } else {
+    player.position.set(x, 0, z);
+    player.snapToTerrain();
+  }
+};
+
+const getMapPins = () => {
+  const districts = new Set(['bonov', 'ohrazenice', 'popovice', 'prilozany', 'ratiborice', 'vacenovice']);
+  const villages = new Set(['blatnice', 'bohusice', 'lesunky', 'lukov', 'pristpo']);
+  const pins = [];
+  for (const [key, loc] of Object.entries(LANDMARK_LOCATIONS)) {
+    const { x, z } = wgs84ToMeters(loc.lon, loc.lat);
+    const cat = villages.has(key) ? 'village' : districts.has(key) ? 'district' : 'landmark';
+    pins.push({ key, label: loc.label.replace(' Jaroměřice nad Rokytnou', ''), x, z, cat });
+  }
+  pins.push({ key: 'sportovni_areal', label: 'Sportovní areál', x: -351.0, z: 8.5, cat: 'landmark' });
+  pins.push({ key: 'auto', label: 'Auto', x: car.position.x, z: car.position.z, cat: 'landmark' });
+  return pins;
+};
+
+const drawTeleportMap = () => {
+  if (!mapOpen || !mapCanvasEl) return;
+  const rect = mapCanvasEl.getBoundingClientRect();
+  const dpr = Math.min(2, window.devicePixelRatio || 1);
+  const w = Math.max(300, Math.round(rect.width));
+  const h = Math.max(240, Math.round(rect.height));
+  if (mapCanvasEl.width !== w * dpr || mapCanvasEl.height !== h * dpr) {
+    mapCanvasEl.width = w * dpr;
+    mapCanvasEl.height = h * dpr;
+  }
+  const ctx = mapCanvasEl.getContext('2d');
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+  ctx.fillStyle = '#0f172a';
+  ctx.fillRect(0, 0, w, h);
+
+  const toScreen = (wx, wz) => ({
+    sx: w * 0.5 + (wx - mapView.cx) * mapView.scale,
+    sy: h * 0.5 + (wz - mapView.cz) * mapView.scale
+  });
+
+  // Parky
+  if (mapStats?.parkPolys) {
+    ctx.fillStyle = 'rgba(21, 128, 61, 0.42)';
+    for (const poly of mapStats.parkPolys) {
+      if (poly.length < 3) continue;
+      ctx.beginPath();
+      poly.forEach((p, idx) => {
+        const { sx, sy } = toScreen(p.x, p.z);
+        if (idx === 0) ctx.moveTo(sx, sy);
+        else ctx.lineTo(sx, sy);
+      });
+      ctx.closePath();
+      ctx.fill();
+    }
+  }
+
+  // Vodní toky
+  if (mapStats?.waterPaths) {
+    ctx.strokeStyle = '#0284c7';
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    for (const wp of mapStats.waterPaths) {
+      if (wp.pts.length < 2) continue;
+      ctx.lineWidth = Math.max(1.5, wp.width * mapView.scale * 0.7);
+      ctx.beginPath();
+      wp.pts.forEach((p, idx) => {
+        const { sx, sy } = toScreen(p.x, p.z);
+        if (idx === 0) ctx.moveTo(sx, sy);
+        else ctx.lineTo(sx, sy);
+      });
+      ctx.stroke();
+    }
+  }
+
+  // Silnice a cesty
+  if (mapStats?.roadPaths) {
+    ctx.strokeStyle = '#64748b';
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    ctx.lineWidth = Math.max(1, 5.5 * mapView.scale);
+    for (const path of mapStats.roadPaths) {
+      if (path.length < 2) continue;
+      ctx.beginPath();
+      path.forEach((p, idx) => {
+        const { sx, sy } = toScreen(p.x, p.z);
+        if (idx === 0) ctx.moveTo(sx, sy);
+        else ctx.lineTo(sx, sy);
+      });
+      ctx.stroke();
+    }
+  }
+
+  // Teleport špendlíky
+  const pins = getMapPins();
+  const catColor = { landmark: '#facc15', district: '#4ade80', village: '#38bdf8' };
+  ctx.font = '600 11px system-ui, sans-serif';
+  ctx.textBaseline = 'middle';
+  for (const pin of pins) {
+    const { sx, sy } = toScreen(pin.x, pin.z);
+    if (sx < -40 || sx > w + 40 || sy < -20 || sy > h + 20) continue;
+    ctx.fillStyle = catColor[pin.cat];
+    ctx.beginPath();
+    ctx.arc(sx, sy, 5.5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = '#0f172a';
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+
+    const tw = ctx.measureText(pin.label).width;
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.84)';
+    ctx.fillRect(sx + 8, sy - 8, tw + 8, 16);
+    ctx.fillStyle = '#f8fafc';
+    ctx.fillText(pin.label, sx + 12, sy);
+  }
+
+  // Pozice hráče / auta
+  const pPos = activeCar ? activeCar.position : player.position;
+  const { sx: px, sy: py } = toScreen(pPos.x, pPos.z);
+  ctx.fillStyle = '#ef4444';
+  ctx.beginPath();
+  ctx.arc(px, py, 6.5, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = '#ffffff';
+  ctx.lineWidth = 2;
+  ctx.stroke();
+};
+
+const setMapPreset = (mode) => {
+  if (mode === 'region') {
+    mapView.cx = -100;
+    mapView.cz = 200;
+    mapView.scale = 0.068;
+    mapZoomRegionEl?.classList.add('active');
+    mapZoomCityEl?.classList.remove('active');
+  } else {
+    mapView.cx = 40;
+    mapView.cz = 30;
+    mapView.scale = 0.42;
+    mapZoomCityEl?.classList.add('active');
+    mapZoomRegionEl?.classList.remove('active');
+  }
+  drawTeleportMap();
+};
+
+const toggleMapModal = (forceState = null) => {
+  mapOpen = forceState !== null ? forceState : !mapOpen;
+  mapModalEl?.classList.toggle('hidden', !mapOpen);
+  if (mapOpen) {
+    document.exitPointerLock?.();
+    requestAnimationFrame(drawTeleportMap);
+  }
+};
+
+mapOpenBtnEl?.addEventListener('click', () => toggleMapModal(true));
+mapCloseBtnEl?.addEventListener('click', () => toggleMapModal(false));
+mapZoomCityEl?.addEventListener('click', () => setMapPreset('city'));
+mapZoomRegionEl?.addEventListener('click', () => setMapPreset('region'));
+mapModalEl?.addEventListener('click', (e) => {
+  if (e.target === mapModalEl) toggleMapModal(false);
 });
+
+let mapDrag = null;
+mapCanvasEl?.addEventListener('pointerdown', (e) => {
+  mapDrag = { x: e.clientX, y: e.clientY, cx: mapView.cx, cz: mapView.cz, moved: false };
+  mapCanvasEl.setPointerCapture?.(e.pointerId);
+});
+mapCanvasEl?.addEventListener('pointermove', (e) => {
+  if (!mapDrag) return;
+  const dx = e.clientX - mapDrag.x;
+  const dy = e.clientY - mapDrag.y;
+  if (Math.hypot(dx, dy) > 4) mapDrag.moved = true;
+  mapView.cx = mapDrag.cx - dx / mapView.scale;
+  mapView.cz = mapDrag.cz - dy / mapView.scale;
+  drawTeleportMap();
+});
+mapCanvasEl?.addEventListener('pointerup', (e) => {
+  if (!mapDrag) return;
+  const wasClick = !mapDrag.moved;
+  mapDrag = null;
+  if (!wasClick) return;
+
+  const rect = mapCanvasEl.getBoundingClientRect();
+  const sx = e.clientX - rect.left;
+  const sy = e.clientY - rect.top;
+  const w = rect.width;
+  const h = rect.height;
+
+  // Nejprve zkontrolujeme kliknutí na špendlík (v okruhu 16 px)
+  const pins = getMapPins();
+  let bestPin = null;
+  let bestDist = 16;
+  for (const pin of pins) {
+    const psx = w * 0.5 + (pin.x - mapView.cx) * mapView.scale;
+    const psy = h * 0.5 + (pin.z - mapView.cz) * mapView.scale;
+    const d = Math.hypot(sx - psx, sy - psy);
+    if (d < bestDist) {
+      bestDist = d;
+      bestPin = pin;
+    }
+  }
+  if (bestPin) {
+    const zOff = bestPin.key === 'auto' ? 2.5 : 18;
+    teleportToWorld(bestPin.x, bestPin.z + zOff);
+    toggleMapModal(false);
+    return;
+  }
+
+  // Jinak teleport na libovolné kliknuté místo na mapě
+  const wx = mapView.cx + (sx - w * 0.5) / mapView.scale;
+  const wz = mapView.cz + (sy - h * 0.5) / mapView.scale;
+  teleportToWorld(wx, wz);
+  toggleMapModal(false);
+});
+mapCanvasEl?.addEventListener('wheel', (e) => {
+  e.preventDefault();
+  const factor = e.deltaY < 0 ? 1.18 : 1 / 1.18;
+  mapView.scale = Math.max(0.03, Math.min(2.5, mapView.scale * factor));
+  drawTeleportMap();
+}, { passive: false });
 
 window.addEventListener('keydown', (e) => {
   if (e.code === 'Space' && !e.repeat && player.active) {
@@ -198,10 +422,10 @@ window.addEventListener('keydown', (e) => {
     mapStats.toggleOrtofotoRoofs();
   }
   if (e.code === 'KeyM') {
-    mapillaryActive = !mapillaryActive;
-    if (!mapillaryActive) {
-      mapillaryPanelEl?.classList.add('hidden');
-    }
+    toggleMapModal();
+  }
+  if (e.code === 'Escape' && mapOpen) {
+    toggleMapModal(false);
   }
 });
 
@@ -499,10 +723,8 @@ async function init() {
     // Zelený kopec Hora Ebott + štítek na vrcholu
     const ebott = createEbottHill(scene, terrain);
     scene.add(createBuildingLabel('Hora Ebott', ebott.pos.x, ebott.baseY + ebott.peakH + 5, ebott.pos.z));
-    mapillaryLayer = await createMapillaryLayer(scene, terrain);
     const demLabel = hasDem ? 'ČÚZK DEM' : 'údolí Rokytné';
-    const mlyLabel = mapillaryLayer ? `, ${mapillaryLayer.count} Mapillary snímků` : '';
-    statusEl.textContent = `Načteno (${stats.sourceName}): ${stats.buildingCount} budov, ${stats.roadCount} cest, ${stats.landmarkCount} dominant (${demLabel}${mlyLabel})`;
+    statusEl.textContent = `Načteno (${stats.sourceName}): ${stats.buildingCount} budov, ${stats.roadCount} cest, ${stats.landmarkCount} dominant (${demLabel})`;
   } catch (err) {
     statusEl.textContent = `Chyba načtení mapy: ${err.message}`;
   }
@@ -625,18 +847,6 @@ function animate() {
   }
   const gps = metersToWgs84(activePos.x, activePos.z);
   coordsEl.textContent = `${gps.lat.toFixed(5)}° N, ${gps.lon.toFixed(5)}° E`;
-
-  if (mapillaryActive && mapillaryLayer) {
-    const nearest = mapillaryLayer.findNearest(activePos.x, activePos.z, 1500);
-    if (nearest) {
-      mapillaryPanelEl.classList.remove('hidden');
-      if (mapillaryImgEl.dataset.spotId !== String(nearest.id)) {
-        mapillaryImgEl.dataset.spotId = String(nearest.id);
-        mapillaryImgEl.src = nearest.url;
-      }
-      mapillaryMetaEl.textContent = `Vzdálenost: ${Math.round(nearest.dist)} m | Azimut: ${Math.round(nearest.angle)}°`;
-    }
-  }
 
   renderer.render(inChurchInterior ? churchInterior.scene : scene, camera);
 }

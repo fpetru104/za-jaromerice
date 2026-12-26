@@ -122,7 +122,9 @@ export async function loadMapWorld(scene, terrain, collisionWorld) {
   const roadGeomsByColor = new Map();
   const roadPaths = [];
   const waterGeoms = [];
+  const waterPaths = [];
   const parkGeoms = [];
+  const parkPolys = [];
   const landmarkGroup = new THREE.Group();
   const labelGroup = new THREE.Group();
 
@@ -375,6 +377,7 @@ export async function loadMapWorld(scene, terrain, collisionWorld) {
       const ribbon = createRibbonGeometry(pts, width, waterDepthOffset, terrain);
       if (ribbon) {
         waterGeoms.push(ribbon);
+        waterPaths.push({ pts, width });
         waterCount++;
       }
     } else if (geom.type === 'Polygon' && props.natural === 'water') {
@@ -395,7 +398,10 @@ export async function loadMapWorld(scene, terrain, collisionWorld) {
         const pts = ring.slice(0, -1).map(([lon, lat]) => wgs84ToMeters(lon, lat));
         const bounds = computeBounds(pts);
         const parkGeo = createTerrainPolygonGeometry(pts, bounds, 0.15, terrain);
-        if (parkGeo) parkGeoms.push(parkGeo);
+        if (parkGeo) {
+          parkGeoms.push(parkGeo);
+          parkPolys.push(pts);
+        }
       }
     }
   }
@@ -536,6 +542,8 @@ export async function loadMapWorld(scene, terrain, collisionWorld) {
     landmarkCount,
     roadPaths,
     roadMeshes,
+    waterPaths,
+    parkPolys,
     landmarkGroup,
     toggleOrtofotoRoofs: () => {
       if (ortofotoRoofGroup.children.length === 0) return false;
