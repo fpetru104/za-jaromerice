@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { CollisionWorld } from '../physics/collision.js';
 import { wgs84ToMeters } from './geo.js';
 import { getFacadeTexture, getRoofTexture } from './textures.js';
 
@@ -8,10 +9,9 @@ import { getFacadeTexture, getRoofTexture } from './textures.js';
  */
 export const LANDMARK_LOCATIONS = {
   namesti: { label: 'Náměstí Míru', lon: 15.8929, lat: 49.09445 },
-  zamek: { label: 'Zámek Jaroměřice nad Rokytnou', lon: 15.8919, lat: 49.0938 },
+  zamek: { label: 'Zámek Jaroměřice nad Rokytnou', lon: 15.89195, lat: 49.09338 },
   kostel: { label: 'Kostel sv. Markéty', lon: 15.8910, lat: 49.0939 },
   radnice: { label: 'Radnice', lon: 15.8932, lat: 49.0940 },
-  nadrazi: { label: 'Nádraží', lon: 15.8825, lat: 49.0985 },
   ebott: { label: 'Hora Ebott', lon: 15.88279, lat: 49.10027 },
   bonov: { label: 'Boňov', lon: 15.9186, lat: 49.1178 },
   ohrazenice: { label: 'Ohrazenice', lon: 15.8911, lat: 49.0557 },
@@ -51,9 +51,6 @@ export function matchLandmark(featureId, props, center) {
   if (featureId === 'way/358381165') {
     return 'od_rokyta';
   }
-  if (featureId === 'way/358383368') {
-    return 'k_raji_405';
-  }
   if (featureId === 'way/127708726' || name.includes('radnice')) {
     return 'radnice';
   }
@@ -81,7 +78,7 @@ export function matchLandmark(featureId, props, center) {
     return 'autobusove_nadrazi';
   }
 
-  const nadraziPos = wgs84ToMeters(LANDMARK_LOCATIONS.nadrazi.lon, LANDMARK_LOCATIONS.nadrazi.lat);
+  const nadraziPos = wgs84ToMeters(15.8825, 49.0985);
   if (
     props?.railway === 'station' ||
     name.includes('nádraží') ||
@@ -96,7 +93,7 @@ export function matchLandmark(featureId, props, center) {
 /**
  * Vytvoří detailní procedurální 3D model pro vybranou dominantu.
  */
-export function createLandmarkModel(type, bounds, baseY, obb = null) {
+export function createLandmarkModel(type, bounds, baseY, obb = null, collisionWorld = null) {
   const group = new THREE.Group();
   const cx =
     type === 'zamek'
@@ -113,7 +110,7 @@ export function createLandmarkModel(type, bounds, baseY, obb = null) {
   group.position.set(cx, baseY, cz);
 
   if (type === 'zamek') {
-    buildZamek(group, bounds);
+    buildZamek(group, bounds, cx, cz, baseY, collisionWorld);
   } else if (type === 'kostel') {
     buildKostel(group, bounds);
   } else if (type === 'radnice') {
@@ -169,10 +166,42 @@ export function createLandmarkModel(type, bounds, baseY, obb = null) {
   return group;
 }
 
-function buildZamek(group, bounds) {
-  group.rotation.y = -0.2888; // Přesné natočení podle osy zámecké zahrady a OSM půdorysu
+function buildZamek(group, bounds, originX = 125.87, originZ = 85.97, baseY = 0, collisionWorld = null) {
+  const zamekRotY = -0.2888;
+  group.rotation.y = zamekRotY; // Přesné natočení podle osy zámecké zahrady a OSM půdorysu
   const w = Math.max(66, Math.min(92, bounds.width * 0.94));
   const d = Math.max(46, Math.min(72, bounds.depth * 0.92));
+
+  const addZamekCollider = (lx, lz, cw, cd, ch) => {
+    if (!collisionWorld) return;
+    const cos = Math.cos(zamekRotY);
+    const sin = Math.sin(zamekRotY);
+    const hw = cw * 0.5;
+    const hd = cd * 0.5;
+    const pts = [
+      [-hw, -hd],
+      [hw, -hd],
+      [hw, hd],
+      [-hw, hd]
+    ].map(([dx, dz]) => {
+      const rx = lx + dx;
+      const rz = lz + dz;
+      return {
+        x: originX + rx * cos + rz * sin,
+        z: originZ - rx * sin + rz * cos
+      };
+    });
+    const xs = pts.map((p) => p.x);
+    const zs = pts.map((p) => p.z);
+    collisionWorld.addBuilding({
+      minX: Math.min(...xs),
+      maxX: Math.max(...xs),
+      minZ: Math.min(...zs),
+      maxZ: Math.max(...zs),
+      roofY: baseY + ch,
+      points: pts
+    });
+  };
 
   const wallMat = new THREE.MeshStandardMaterial({ color: 0xf4cf6b, roughness: 0.76 });
   const ochreDarkMat = new THREE.MeshStandardMaterial({ color: 0xd9a738, roughness: 0.78 });
@@ -181,7 +210,7 @@ function buildZamek(group, bounds) {
   const winMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.3, metalness: 0.2 });
   const shutterMat = new THREE.MeshStandardMaterial({ color: 0x452719, roughness: 0.75 });
 
-  const mats = { wallMat, ochreDarkMat, trimMat, roofMat, winMat, shutterMat };
+  const mats = { wallMat, ochreDarkMat, trimMat, roofMat, winMat, shutterMat, addZamekCollider };
 
   const mainH = 15.2;
   const wingThick = 12.5;
@@ -344,6 +373,7 @@ function addBaroqueWing(group, x, z, width, depth, height, roofH, ridgeAlongX, m
   const body = new THREE.Mesh(new THREE.BoxGeometry(width, totalWallH, depth), wallMat);
   body.position.set(x, totalWallH / 2, z);
   group.add(body);
+  mats.addZamekCollider?.(x, z, width, depth, totalWallH);
 
   // Sokl a podstava do svahu + horizontální kordonové římsy mezi patry
   const plinth = new THREE.Mesh(new THREE.BoxGeometry(width + 0.4, 7.4, depth + 0.4), ochreDarkMat);
@@ -2918,6 +2948,7 @@ export function createNamestiMiru(scene, terrain, collisionWorld = null) {
  */
 export function createKostelInteriorScene() {
   const intScene = new THREE.Scene();
+  const indoorCollisionWorld = new CollisionWorld(8);
   intScene.background = new THREE.Color(0x231a16);
   intScene.fog = new THREE.FogExp2(0x2b201b, 0.008);
 
@@ -3096,6 +3127,14 @@ export function createKostelInteriorScene() {
       const back = new THREE.Mesh(new THREE.BoxGeometry(0.14, 1.05, 4.0), darkWoodMat);
       back.position.set(bx - 0.28, 0.55, bz);
       intScene.add(back);
+
+      indoorCollisionWorld.addBuilding({
+        minX: bx - 0.38,
+        maxX: bx + 0.34,
+        minZ: bz - 2.0,
+        maxZ: bz + 2.0,
+        roofY: 0.65
+      });
     }
   }
 
@@ -3105,6 +3144,13 @@ export function createKostelInteriorScene() {
   const pulpitPost = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.35, 3.0, 8), marblePilMat);
   pulpitPost.position.set(pulpitX, 1.5, pulpitZ);
   intScene.add(pulpitPost);
+  indoorCollisionWorld.addBuilding({
+    minX: pulpitX - 0.45,
+    maxX: pulpitX + 0.45,
+    minZ: pulpitZ - 0.45,
+    maxZ: pulpitZ + 0.45,
+    roofY: 3.0
+  });
 
   const pulpit = new THREE.Mesh(new THREE.CylinderGeometry(1.0, 0.65, 2.1, 8), goldMat);
   pulpit.position.set(pulpitX, 3.8, pulpitZ);
@@ -3134,6 +3180,13 @@ export function createKostelInteriorScene() {
   const altarTable = new THREE.Mesh(new THREE.BoxGeometry(1.5, 1.25, 3.8), whiteStatueMat);
   altarTable.position.set(apseX + 2.6, 1.05, 0);
   intScene.add(altarTable);
+  indoorCollisionWorld.addBuilding({
+    minX: apseX + 1.85,
+    maxX: apseX + 3.35,
+    minZ: -1.9,
+    maxZ: 1.9,
+    roofY: 1.7
+  });
 
   const tabernacle = new THREE.Mesh(new THREE.BoxGeometry(0.95, 1.9, 1.2), goldMat);
   tabernacle.position.set(apseX + 3.4, 2.3, 0);
@@ -3170,6 +3223,7 @@ export function createKostelInteriorScene() {
   return {
     scene: intScene,
     spawnPos: new THREE.Vector3(-11.5, 0, 0),
+    collisionWorld: indoorCollisionWorld,
     rx,
     rz
   };

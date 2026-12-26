@@ -212,19 +212,21 @@ export async function loadMapWorld(scene, terrain, collisionWorld) {
         landmarkType !== 'od_rokyta' &&
         landmarkType !== 'hotel_opera';
 
-      collisionWorld.addBuilding({
-        minX: colBounds.minX,
-        maxX: colBounds.maxX,
-        minZ: colBounds.minZ,
-        maxZ: colBounds.maxZ,
-        points: colPts,
-        roofY: baseY + (landmarkType ? landmarkRoofH : height),
-        skipRoofBox: Boolean(isFullCustomLandmark)
-      });
+      if (landmarkType !== 'zamek') {
+        collisionWorld.addBuilding({
+          minX: colBounds.minX,
+          maxX: colBounds.maxX,
+          minZ: colBounds.minZ,
+          maxZ: colBounds.maxZ,
+          points: colPts,
+          roofY: baseY + (landmarkType ? landmarkRoofH : height),
+          skipRoofBox: Boolean(isFullCustomLandmark)
+        });
+      }
 
       if (landmarkType) {
         const obb = computeOrientedBounds(pts);
-        landmarkGroup.add(createLandmarkModel(landmarkType, bounds, baseY, obb));
+        landmarkGroup.add(createLandmarkModel(landmarkType, bounds, baseY, obb, collisionWorld));
         if (props.name) {
           const cleanName = props.name.replace(/\s*\(ve výstavbě\)/i, '');
           labelGroup.add(createBuildingLabel(cleanName, obb.centerX, baseY + 34, obb.centerZ));
@@ -278,8 +280,8 @@ export async function loadMapWorld(scene, terrain, collisionWorld) {
 
       if (odRokytaGroundPts) {
         // Přízemí s otevřeným podchodem + horní patra nad podchodem
-        pushWall(createBuildingWallGeometry(odRokytaGroundPts, wallBottomY, baseY + 3.4 - wallBottomY));
-        pushWall(createBuildingWallGeometry(pts, baseY + 3.4, height + 0.5 - 3.4));
+        pushWall(createBuildingWallGeometry(odRokytaGroundPts, wallBottomY, baseY + 3.4 - wallBottomY, 3.4));
+        pushWall(createBuildingWallGeometry(pts, baseY + 3.4, height + 0.5 - 3.4, height - 3.4));
 
         // Strop podchodu a stropní světla nad cestou way/1249449510
         const pLen = Math.hypot(-8.37 - 5.74, -65.98 - -50.87);
@@ -297,14 +299,15 @@ export async function loadMapWorld(scene, terrain, collisionWorld) {
         }
         scene.add(underpassGroup);
       } else {
-        pushWall(createBuildingWallGeometry(renderPts, wallBottomY, baseY + height - wallBottomY));
+        pushWall(createBuildingWallGeometry(renderPts, wallBottomY, baseY + height - wallBottomY, height));
       }
 
-      // Střecha podle `roof:shape` nebo chytré typologie (bez špičatých artefaktů u L-půdorysů)
+      // Střecha podle `roof:shape` nebo chytré typologie (natočená přesně podle obvodových zdí OBB)
       const roofShape = resolveRoofShape(props, facadeStyle);
-      const rectangularity = area / Math.max(1, bounds.width * bounds.depth);
-      const isComplexShape = pts.length > 8 || rectangularity < 0.62;
-      const roofH = Math.min(3.6, Math.max(1.5, Math.min(bounds.width, bounds.depth) * 0.22));
+      const obbRoof = computeOrientedBounds(renderPts);
+      const rectangularity = area / Math.max(1, obbRoof.length * obbRoof.thickness);
+      const isComplexShape = renderPts.length > 10 || rectangularity < 0.65;
+      const roofH = Math.min(3.6, Math.max(1.5, obbRoof.thickness * 0.24));
       const defaultRoofHex = roofShape === 'flat' ? 0x94a3b8 : 0xb84528;
       const roofColor = parseOsmColor(props['roof:colour'], defaultRoofHex);
 
@@ -312,9 +315,9 @@ export async function loadMapWorld(scene, terrain, collisionWorld) {
       if (roofShape === 'flat' || isComplexShape) {
         roofGeo = createFlatPolygonGeometry(renderPts, baseY + height)?.toNonIndexed() || null;
       } else if (roofShape === 'gabled') {
-        roofGeo = createGabledRoofGeometry(renderPts, bounds, baseY + height, roofH);
+        roofGeo = createGabledRoofGeometry(renderPts, obbRoof, baseY + height, roofH);
       } else {
-        roofGeo = createHippedRoofGeometry(renderPts, bounds, baseY + height, roofH);
+        roofGeo = createHippedRoofGeometry(renderPts, obbRoof, baseY + height, roofH);
       }
 
       if (roofGeo) {
@@ -819,23 +822,27 @@ function resolveRoofShape(props, style) {
   if (rs === 'hipped' || rs === 'pyramidal') return 'hipped';
 
   switch (style) {
-    case 'apartments':
     case 'industrial':
     case 'garage':
       return 'flat';
     case 'historic':
     case 'commercial':
+    case 'apartments':
       return 'hipped';
     default:
       return 'gabled';
   }
 }
 
-function createBuildingWallGeometry(pts, baseY, height) {
+function createBuildingWallGeometry(pts, baseY, height, roofAlignH = height) {
   if (pts.length < 3) return null;
   const positions = [];
   const uvs = [];
   const indices = [];
+
+  // Zarovnání horního okraje textury na násobek výšky podlaží (3.2 m), aby střecha nikdy nepůlila okna
+  const vTop = Math.max(3.2, Math.round(roofAlignH / 3.2) * 3.2);
+  const vBot = vTop - height;
 
   let vOffset = 0;
   for (let i = 0; i < pts.length; i++) {
@@ -853,10 +860,10 @@ function createBuildingWallGeometry(pts, baseY, height) {
     );
 
     uvs.push(
-      0, 0,
-      edgeLen, 0,
-      edgeLen, height,
-      0, height
+      0, vBot,
+      edgeLen, vBot,
+      edgeLen, vTop,
+      0, vTop
     );
 
     indices.push(baseIdx, baseIdx + 1, baseIdx + 2);
@@ -874,17 +881,19 @@ function createBuildingWallGeometry(pts, baseY, height) {
 }
 
 /**
- * Sedlová střecha (gabled) s hřebenem až ke štítovým hranám.
+ * Sedlová střecha (gabled) s hřebenem orientovaným přesně podél delší osy budovy (OBB).
  */
-function createGabledRoofGeometry(pts, bounds, eaveY, roofHeight) {
+function createGabledRoofGeometry(pts, obb, eaveY, roofHeight) {
   if (pts.length < 3) return null;
   const apexY = eaveY + roofHeight;
-  const cx = bounds.centerX;
-  const cz = bounds.centerZ;
-  const isWideX = bounds.width >= bounds.depth;
+  const cx = obb.centerX;
+  const cz = obb.centerZ;
+  const dirX = Math.cos(obb.angle);
+  const dirZ = -Math.sin(obb.angle);
+  const halfLen = Math.max(0.2, obb.length * 0.5 - 0.25);
 
-  const r1 = isWideX ? { x: bounds.minX + 0.3, z: cz } : { x: cx, z: bounds.minZ + 0.3 };
-  const r2 = isWideX ? { x: bounds.maxX - 0.3, z: cz } : { x: cx, z: bounds.maxZ - 0.3 };
+  const r1 = { x: cx - dirX * halfLen, z: cz - dirZ * halfLen };
+  const r2 = { x: cx + dirX * halfLen, z: cz + dirZ * halfLen };
 
   const pickRidge = (p) => {
     const d1 = (p.x - r1.x) ** 2 + (p.z - r1.z) ** 2;
@@ -933,26 +942,25 @@ function createGabledRoofGeometry(pts, bounds, eaveY, roofHeight) {
 }
 
 /**
- * Valbová / stanová střecha (hipped) se zkosením ze všech stran.
+ * Valbová / stanová střecha (hipped) orientovaná přesně podle delší osy budovy (OBB).
  */
-function createHippedRoofGeometry(pts, bounds, eaveY, roofHeight) {
+function createHippedRoofGeometry(pts, obb, eaveY, roofHeight) {
   if (pts.length < 3) return null;
 
   const apexY = eaveY + roofHeight;
-  const cx = bounds.centerX;
-  const cz = bounds.centerZ;
-  const isWideX = bounds.width >= bounds.depth;
-  const ratio = isWideX
-    ? bounds.width / Math.max(1, bounds.depth)
-    : bounds.depth / Math.max(1, bounds.width);
+  const cx = obb.centerX;
+  const cz = obb.centerZ;
+  const dirX = Math.cos(obb.angle);
+  const dirZ = -Math.sin(obb.angle);
+  const ratio = obb.length / Math.max(1, obb.thickness);
 
   const positions = [];
   const uvs = [];
 
   if (ratio > 1.35) {
-    const halfRidge = (isWideX ? bounds.width - bounds.depth * 0.65 : bounds.depth - bounds.width * 0.65) * 0.35;
-    const r1 = isWideX ? { x: cx - halfRidge, z: cz } : { x: cx, z: cz - halfRidge };
-    const r2 = isWideX ? { x: cx + halfRidge, z: cz } : { x: cx, z: cz + halfRidge };
+    const halfRidge = Math.max(0.4, (obb.length - obb.thickness * 0.72) * 0.5);
+    const r1 = { x: cx - dirX * halfRidge, z: cz - dirZ * halfRidge };
+    const r2 = { x: cx + dirX * halfRidge, z: cz + dirZ * halfRidge };
 
     const pickRidge = (p) => {
       const d1 = (p.x - r1.x) ** 2 + (p.z - r1.z) ** 2;
@@ -1002,6 +1010,105 @@ function createHippedRoofGeometry(pts, bounds, eaveY, roofHeight) {
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
   geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  geo.computeVertexNormals();
+  return geo;
+}
+
+/**
+ * Valbová střecha pro členité půdorysy (tvar L, T, U apod.) podle vzdálenosti od obvodových zdí.
+ */
+function createComplexHippedRoofGeometry(pts, bounds, eaveY, roofHeight) {
+  if (pts.length < 3) return null;
+
+  const shape = new THREE.Shape();
+  pts.forEach((p, idx) => {
+    if (idx === 0) shape.moveTo(p.x, -p.z);
+    else shape.lineTo(p.x, -p.z);
+  });
+  shape.closePath();
+
+  const baseGeo = new THREE.ShapeGeometry(shape);
+  baseGeo.rotateX(-Math.PI / 2);
+  const nonIdx = baseGeo.toNonIndexed();
+  const srcPos = nonIdx.attributes.position;
+
+  let tris = [];
+  for (let i = 0; i < srcPos.count; i += 3) {
+    tris.push([
+      { x: srcPos.getX(i), z: srcPos.getZ(i) },
+      { x: srcPos.getX(i + 1), z: srcPos.getZ(i + 1) },
+      { x: srcPos.getX(i + 2), z: srcPos.getZ(i + 2) }
+    ]);
+  }
+
+  const maxEdge = Math.max(2.2, Math.min(4.2, Math.min(bounds.width, bounds.depth) * 0.25));
+  const maxEdgeSq = maxEdge * maxEdge;
+  for (let pass = 0; pass < 5; pass++) {
+    const nextTris = [];
+    let splitAny = false;
+    for (const [a, b, c] of tris) {
+      const dab = (b.x - a.x) ** 2 + (b.z - a.z) ** 2;
+      const dbc = (c.x - b.x) ** 2 + (c.z - b.z) ** 2;
+      const dca = (a.x - c.x) ** 2 + (a.z - c.z) ** 2;
+      const maxD = Math.max(dab, dbc, dca);
+      if (maxD > maxEdgeSq) {
+        splitAny = true;
+        if (dab === maxD) {
+          const m = { x: (a.x + b.x) * 0.5, z: (a.z + b.z) * 0.5 };
+          nextTris.push([a, m, c], [m, b, c]);
+        } else if (dbc === maxD) {
+          const m = { x: (b.x + c.x) * 0.5, z: (b.z + c.z) * 0.5 };
+          nextTris.push([a, b, m], [a, m, c]);
+        } else {
+          const m = { x: (c.x + a.x) * 0.5, z: (c.z + a.z) * 0.5 };
+          nextTris.push([a, b, m], [m, b, c]);
+        }
+      } else {
+        nextTris.push([a, b, c]);
+      }
+    }
+    tris = nextTris;
+    if (!splitAny) break;
+  }
+
+  const minEdgeDist = (vx, vz) => {
+    let bestSq = Infinity;
+    for (let i = 0; i < pts.length; i++) {
+      const p1 = pts[i];
+      const p2 = pts[(i + 1) % pts.length];
+      const dx = p2.x - p1.x;
+      const dz = p2.z - p1.z;
+      const lenSq = dx * dx + dz * dz;
+      const t = lenSq > 1e-6 ? Math.max(0, Math.min(1, ((vx - p1.x) * dx + (vz - p1.z) * dz) / lenSq)) : 0;
+      const cx = p1.x + t * dx;
+      const cz = p1.z + t * dz;
+      const dSq = (vx - cx) ** 2 + (vz - cz) ** 2;
+      if (dSq < bestSq) bestSq = dSq;
+    }
+    return Math.sqrt(bestSq);
+  };
+
+  const positions = new Float32Array(tris.length * 9);
+  const uvs = new Float32Array(tris.length * 6);
+  const slope = 0.52;
+  for (let i = 0; i < tris.length; i++) {
+    const [a, b, c] = tris[i];
+    const ya = eaveY + Math.min(roofHeight, minEdgeDist(a.x, a.z) * slope);
+    const yb = eaveY + Math.min(roofHeight, minEdgeDist(b.x, b.z) * slope);
+    const yc = eaveY + Math.min(roofHeight, minEdgeDist(c.x, c.z) * slope);
+    const pIdx = i * 9;
+    positions[pIdx] = a.x; positions[pIdx + 1] = ya; positions[pIdx + 2] = a.z;
+    positions[pIdx + 3] = b.x; positions[pIdx + 4] = yb; positions[pIdx + 5] = b.z;
+    positions[pIdx + 6] = c.x; positions[pIdx + 7] = yc; positions[pIdx + 8] = c.z;
+    const uIdx = i * 6;
+    uvs[uIdx] = a.x; uvs[uIdx + 1] = a.z;
+    uvs[uIdx + 2] = b.x; uvs[uIdx + 3] = b.z;
+    uvs[uIdx + 4] = c.x; uvs[uIdx + 5] = c.z;
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  geo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
   geo.computeVertexNormals();
   return geo;
 }

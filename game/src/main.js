@@ -116,6 +116,7 @@ let cameraDist = 11;
 // Samostatné prostředí interiéru kostela sv. Markéty
 const kostelPos = wgs84ToMeters(LANDMARK_LOCATIONS.kostel.lon, LANDMARK_LOCATIONS.kostel.lat);
 const churchInterior = createKostelInteriorScene();
+player.setIndoorCollisionWorld(churchInterior.collisionWorld);
 let inChurchInterior = false;
 let savedOutdoorPos = null;
 let savedOutdoorYaw = 0.2;
@@ -146,9 +147,10 @@ function exitChurchInterior() {
   player.indoorMode = false;
   churchInterior.scene.remove(player.mesh);
   scene.add(player.mesh);
-  if (savedOutdoorPos) {
-    player.position.copy(savedOutdoorPos);
-  }
+  // Postavíme hráče bezpečně na ulici před hlavní vchod kostela (mimo zdi a textury)
+  player.position.set(kostelPos.x - 24, 0, kostelPos.z);
+  player.velocityY = 0;
+  player.onGround = true;
   player.snapToTerrain();
   cameraYaw = savedOutdoorYaw;
   cameraDist = savedOutdoorDist;
@@ -320,7 +322,9 @@ const toggleMapModal = (forceState = null) => {
   mapOpen = forceState !== null ? forceState : !mapOpen;
   mapModalEl?.classList.toggle('hidden', !mapOpen);
   if (mapOpen) {
+    keys.clear();
     document.exitPointerLock?.();
+    drawTeleportMap();
     requestAnimationFrame(drawTeleportMap);
   }
 };
@@ -488,39 +492,6 @@ function toggleVehicle() {
   }
   return false;
 }
-
-// Tlačítka rychlého přesunu + mobilní rozbalovací menu
-const teleportToggleEl = document.getElementById('teleport-toggle');
-const teleportPanelEl = document.getElementById('teleport-panel');
-teleportToggleEl?.addEventListener('click', () => {
-  const isOpen = teleportPanelEl?.classList.toggle('is-open');
-  teleportToggleEl.textContent = isOpen ? 'Přesun ▴' : 'Přesun ▾';
-});
-
-document.querySelectorAll('.teleport-buttons button').forEach((btn) => {
-  btn.addEventListener('click', () => {
-    teleportPanelEl?.classList.remove('is-open');
-    if (teleportToggleEl) teleportToggleEl.textContent = 'Přesun ▾';
-    const target = btn.dataset.target;
-    if (target === 'auto') {
-      if (activeCar) return;
-      player.position.set(car.position.x + 2.5, car.position.y, car.position.z + 2.5);
-      player.snapToTerrain();
-      return;
-    }
-    const loc = LANDMARK_LOCATIONS[target];
-    if (!loc) return;
-    const { x, z } = wgs84ToMeters(loc.lon, loc.lat);
-    if (activeCar) {
-      activeCar.position.set(x, 0, z + 18);
-      activeCar.speed = 0;
-      activeCar.snapToTerrain();
-    } else {
-      player.position.set(x, 0, z + 18);
-      player.snapToTerrain();
-    }
-  });
-});
 
 // =========================================================================
 // DOTYKOVÉ OVLÁDÁNÍ PRO MOBILY A TABLETY (joystick, kamera, pinch zoom, akce)
@@ -750,7 +721,7 @@ function animate() {
   const playerSpeed = player.update(dt, keys, cameraYaw);
   if (inChurchInterior) {
     player.flying = false;
-    player.position.y = 0;
+    if (player.position.y < 0) player.position.y = 0;
     player.position.x = Math.max(-13.5, Math.min(20.0, player.position.x));
     player.position.z = Math.max(-11.5, Math.min(11.5, player.position.z));
     player.mesh.position.copy(player.position);

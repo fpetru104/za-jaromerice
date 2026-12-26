@@ -22,6 +22,7 @@ export class PlayerController {
     this.touchMoveY = 0;
     this.landmarkGroup = null;
     this.groundMeshes = null;
+    this.indoorCollisionWorld = null;
     this.cars = null;
     this.raycaster = new THREE.Raycaster();
     this.downDir = new THREE.Vector3(0, -1, 0);
@@ -38,6 +39,10 @@ export class PlayerController {
 
   setGroundMeshes(meshes) {
     this.groundMeshes = meshes;
+  }
+
+  setIndoorCollisionWorld(world) {
+    this.indoorCollisionWorld = world;
   }
 
   getRoadSurfaceHeight(x, z, currentY) {
@@ -405,6 +410,10 @@ export class PlayerController {
         const resolved = this.collisionWorld.resolveCircle(nextX, nextZ, this.radius, this.position.y);
         this.position.x = resolved.x;
         this.position.z = resolved.z;
+      } else if (this.indoorCollisionWorld) {
+        const resolved = this.indoorCollisionWorld.resolveCircle(nextX, nextZ, this.radius, this.position.y);
+        this.position.x = resolved.x;
+        this.position.z = resolved.z;
       } else {
         this.position.x = nextX;
         this.position.z = nextZ;
@@ -415,8 +424,9 @@ export class PlayerController {
       currentSpeed = speed;
     } else {
       this.walkPhase = 0;
-      if (!this.indoorMode) {
-        const resolved = this.collisionWorld.resolveCircle(this.position.x, this.position.z, this.radius, this.position.y);
+      const activeCol = this.indoorMode ? this.indoorCollisionWorld : this.collisionWorld;
+      if (activeCol) {
+        const resolved = activeCol.resolveCircle(this.position.x, this.position.z, this.radius, this.position.y);
         this.position.x = resolved.x;
         this.position.z = resolved.z;
       }
@@ -426,7 +436,8 @@ export class PlayerController {
     const terrainYAfter = this.indoorMode ? 0 : this.terrain.getSurfaceHeight(this.position.x, this.position.z);
     const roadYAfter = this.getRoadSurfaceHeight(this.position.x, this.position.z, this.position.y);
     const customRoofAfter = this.getCustomLandmarkHeight(this.position.x, this.position.z, this.position.y);
-    const boxRoofAfter = this.indoorMode ? -Infinity : this.collisionWorld.getRoofHeightAt(this.position.x, this.position.z);
+    const activeColForRoof = this.indoorMode ? this.indoorCollisionWorld : this.collisionWorld;
+    const boxRoofAfter = activeColForRoof ? activeColForRoof.getRoofHeightAt(this.position.x, this.position.z) : -Infinity;
     const groundY = Math.max(terrainYAfter, roadYAfter, boxRoofAfter, customRoofAfter, carRoofY);
 
     if (this.flying) {
