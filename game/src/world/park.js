@@ -203,6 +203,7 @@ export function createChateauPark(scene, terrain, collisionWorld = null) {
       maxX: upperFountainPos.x + 5.6,
       minZ: upperFountainPos.z - 5.6,
       maxZ: upperFountainPos.z + 5.6,
+      roofY: ufy + 2.4,
       points: ufPts
     });
   }
@@ -483,6 +484,7 @@ export function createChateauPark(scene, terrain, collisionWorld = null) {
           maxX: Math.max(...xs),
           minZ: Math.min(...zs),
           maxZ: Math.max(...zs),
+          roofY: b.y + b.h * 0.5,
           points: pts
         });
       }
@@ -522,7 +524,7 @@ export function createChateauPark(scene, terrain, collisionWorld = null) {
     if (collisionWorld) {
       for (const t of treePositions) {
         const r = 0.35 * t.scale;
-        collisionWorld.addBuilding({ minX: t.x - r, maxX: t.x + r, minZ: t.z - r, maxZ: t.z + r });
+        collisionWorld.addBuilding({ minX: t.x - r, maxX: t.x + r, minZ: t.z - r, maxZ: t.z + r, roofY: t.y + 5.5 * t.scale });
       }
     }
   }
@@ -634,6 +636,7 @@ export function createChateauPark(scene, terrain, collisionWorld = null) {
             maxX: Math.max(ax, bx) + halfT,
             minZ: Math.min(az, bz) - halfT,
             maxZ: Math.max(az, bz) + halfT,
+            roofY: my + wallH,
             points: pts
           });
         }
@@ -1156,7 +1159,7 @@ export function createChateauPark(scene, terrain, collisionWorld = null) {
         group.add(trunk);
 
         if (collisionWorld) {
-          collisionWorld.addBuilding({ minX: tx - 0.3, maxX: tx + 0.3, minZ: tz - 0.3, maxZ: tz + 0.3 });
+          collisionWorld.addBuilding({ minX: tx - 0.3, maxX: tx + 0.3, minZ: tz - 0.3, maxZ: tz + 0.3, roofY: ty + 5.5 });
         }
       }
     }
@@ -1198,7 +1201,7 @@ export function createChateauPark(scene, terrain, collisionWorld = null) {
 
     if (collisionWorld) {
       const r = 0.32 * sc;
-      collisionWorld.addBuilding({ minX: cx - r, maxX: cx + r, minZ: cz - r, maxZ: cz + r });
+      collisionWorld.addBuilding({ minX: cx - r, maxX: cx + r, minZ: cz - r, maxZ: cz + r, roofY: cy + 7.2 * sc });
     }
   }
 

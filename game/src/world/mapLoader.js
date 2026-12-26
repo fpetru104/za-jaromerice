@@ -267,9 +267,16 @@ export async function loadMapWorld(scene, terrain, collisionWorld) {
         bucket.push(wGeo);
       };
 
+      let minCornerY = baseY;
+      for (const p of renderPts) {
+        const py = terrain.getSurfaceHeight(p.x, p.z);
+        if (py < minCornerY) minCornerY = py;
+      }
+      const wallBottomY = minCornerY - 1.2;
+
       if (odRokytaGroundPts) {
         // Přízemí s otevřeným podchodem + horní patra nad podchodem
-        pushWall(createBuildingWallGeometry(odRokytaGroundPts, baseY - 0.5, 3.9));
+        pushWall(createBuildingWallGeometry(odRokytaGroundPts, wallBottomY, baseY + 3.4 - wallBottomY));
         pushWall(createBuildingWallGeometry(pts, baseY + 3.4, height + 0.5 - 3.4));
 
         // Strop podchodu a stropní světla nad cestou way/1249449510
@@ -288,7 +295,7 @@ export async function loadMapWorld(scene, terrain, collisionWorld) {
         }
         scene.add(underpassGroup);
       } else {
-        pushWall(createBuildingWallGeometry(renderPts, baseY - 0.5, height + 0.5));
+        pushWall(createBuildingWallGeometry(renderPts, wallBottomY, baseY + height - wallBottomY));
       }
 
       // Střecha podle `roof:shape` nebo chytré typologie (bez špičatých artefaktů u L-půdorysů)
@@ -363,7 +370,7 @@ export async function loadMapWorld(scene, terrain, collisionWorld) {
     } else if (geom.type === 'LineString' && props.waterway) {
       const isRiver = props.waterway === 'river';
       const width = isRiver ? 11.0 : 4.2;
-      const waterDepthOffset = isRiver ? 0.55 : 0.42;
+      const waterDepthOffset = isRiver ? 0.62 : 0.48;
       const pts = geom.coordinates.map(([lon, lat]) => wgs84ToMeters(lon, lat));
       const ribbon = createRibbonGeometry(pts, width, waterDepthOffset, terrain);
       if (ribbon) {
@@ -387,7 +394,7 @@ export async function loadMapWorld(scene, terrain, collisionWorld) {
       if (ring && ring.length >= 4) {
         const pts = ring.slice(0, -1).map(([lon, lat]) => wgs84ToMeters(lon, lat));
         const bounds = computeBounds(pts);
-        const parkGeo = createTerrainPolygonGeometry(pts, bounds, 0.08, terrain);
+        const parkGeo = createTerrainPolygonGeometry(pts, bounds, 0.15, terrain);
         if (parkGeo) parkGeoms.push(parkGeo);
       }
     }
@@ -508,8 +515,8 @@ export async function loadMapWorld(scene, terrain, collisionWorld) {
         roughness: 0.95,
         side: THREE.DoubleSide,
         polygonOffset: true,
-        polygonOffsetFactor: -1,
-        polygonOffsetUnits: -1
+        polygonOffsetFactor: -2,
+        polygonOffsetUnits: -2
       });
       const parkMesh = new THREE.Mesh(mergedParks, parkMat);
       parkMesh.receiveShadow = true;
@@ -608,8 +615,8 @@ function createTerrainPolygonGeometry(pts, bounds, yOffset, terrain) {
     ]);
   }
 
-  const maxEdgeSq = 4.5 * 4.5;
-  for (let pass = 0; pass < 9; pass++) {
+  const maxEdgeSq = 3.5 * 3.5;
+  for (let pass = 0; pass < 10; pass++) {
     const nextTris = [];
     let splitAny = false;
     for (const [a, b, c] of tris) {
@@ -1014,7 +1021,7 @@ function subdividePolyline(points, maxSegLen = 8) {
 
 function createRibbonGeometry(rawPoints, width, yOffset, terrain) {
   if (rawPoints.length < 2) return null;
-  const points = subdividePolyline(rawPoints, 3.5);
+  const points = subdividePolyline(rawPoints, 3.0);
   const halfW = width / 2;
   const positions = [];
   const uvs = [];

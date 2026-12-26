@@ -148,6 +148,17 @@ export function createLandmarkModel(type, bounds, baseY, obb = null) {
     buildKRaji405(group, bounds, obb);
   }
 
+  // Univerzální kamenná podstava pod všechny dominanty (kromě zámku, který má podstavu pod každým křídlem), aby na svahu DMR 5G nelétaly
+  if (type !== 'zamek' && obb) {
+    const foundMat = new THREE.MeshStandardMaterial({ color: 0x8b8172, roughness: 0.9 });
+    const foundH = 5.4;
+    const foundGeo = new THREE.BoxGeometry(obb.length * 0.92, foundH, obb.width * 0.92);
+    const foundMesh = new THREE.Mesh(foundGeo, foundMat);
+    foundMesh.position.set(0, -foundH / 2 + 0.15, 0);
+    foundMesh.rotation.y = -obb.angle;
+    group.add(foundMesh);
+  }
+
   group.traverse((obj) => {
     if (obj.isMesh) {
       obj.castShadow = true;
@@ -189,6 +200,10 @@ function buildZamek(group, bounds) {
   const risalit = new THREE.Mesh(new THREE.BoxGeometry(risalitW, risalitH, risalitD), wallMat);
   risalit.position.set(0, risalitH / 2, 0);
   group.add(risalit);
+
+  const risalitPlinth = new THREE.Mesh(new THREE.BoxGeometry(risalitW + 0.4, 7.4, risalitD + 0.4), ochreDarkMat);
+  risalitPlinth.position.set(0, -1.5, 0);
+  group.add(risalitPlinth);
 
   // Římsy rizalitu
   for (const ry of [1.6, 5.2, 10.0, 14.5, risalitH]) {
@@ -330,9 +345,9 @@ function addBaroqueWing(group, x, z, width, depth, height, roofH, ridgeAlongX, m
   body.position.set(x, totalWallH / 2, z);
   group.add(body);
 
-  // Sokl a horizontální kordonové římsy mezi patry
-  const plinth = new THREE.Mesh(new THREE.BoxGeometry(width + 0.4, 2.2, depth + 0.4), ochreDarkMat);
-  plinth.position.set(x, 1.1, z);
+  // Sokl a podstava do svahu + horizontální kordonové římsy mezi patry
+  const plinth = new THREE.Mesh(new THREE.BoxGeometry(width + 0.4, 7.4, depth + 0.4), ochreDarkMat);
+  plinth.position.set(x, -1.5, z);
   group.add(plinth);
 
   for (const ry of [2.3, 6.4, 10.6, height - 0.15, totalWallH - 0.15]) {
@@ -351,7 +366,7 @@ function addBaroqueWing(group, x, z, width, depth, height, roofH, ridgeAlongX, m
   chimney.position.set(x + (ridgeAlongX ? width * 0.22 : 0), totalWallH + (roofH + 1.4) / 2, z + (ridgeAlongX ? 0 : depth * 0.2));
   group.add(chimney);
 
-  const floorHeights = [4.3, 8.5, 12.6];
+  const floorHeights = [4.3, 8.5, 12.6].filter((wy) => wy + 1.5 <= height);
 
   // Okna a pilastry na podélných stranách
   const longCount = opts.longBays || 7;
@@ -470,12 +485,21 @@ function buildKostel(group, bounds) {
   const wallLen = Math.PI * 2 - doorGap * 2;
 
   const plinth = new THREE.Mesh(
-    new THREE.CylinderGeometry(rx + 0.5, rx + 0.7, 2.4, 24, 1, true, wallStart, wallLen),
+    new THREE.CylinderGeometry(rx + 0.5, rx + 0.7, 7.4, 24, 1, true, wallStart, wallLen),
     ochreMat
   );
   plinth.scale.set(1, 1, rz / rx);
-  plinth.position.set(0, 1.2, -d * 0.04);
+  plinth.position.set(0, -1.3, -d * 0.04);
   group.add(plinth);
+
+  // Horní krycí deska soklu (zavírá mezeru mezi soklem a zdí lodi proti pohledu shora)
+  const plinthCap = new THREE.Mesh(
+    new THREE.CylinderGeometry(rx + 0.52, rx + 0.52, 0.35, 24, 1, false, wallStart, wallLen),
+    ochreMat
+  );
+  plinthCap.scale.set(1, 1, rz / rx);
+  plinthCap.position.set(0, 2.25, -d * 0.04);
+  group.add(plinthCap);
 
   const naveH = 14.5;
   const nave = new THREE.Mesh(
@@ -871,15 +895,15 @@ function buildKostel(group, bounds) {
     const tz = centerZ + side * towerZOffset;
     const tFrontX = tx - towerW / 2;
 
-    // 4a. Spodní rustikovaný okrový sokl věže (0 až 11.2 m)
+    // 4a. Spodní rustikovaný okrový sokl věže (-5.0 až 11.2 m do svahu)
     const baseH = 11.2;
-    const tBase = new THREE.Mesh(new THREE.BoxGeometry(towerW + 0.12, baseH, towerW + 0.12), rustOchreMat);
-    tBase.position.set(tx, baseH / 2, tz);
+    const tBase = new THREE.Mesh(new THREE.BoxGeometry(towerW + 0.12, baseH + 5.0, towerW + 0.12), rustOchreMat);
+    tBase.position.set(tx, (baseH - 5.0) / 2, tz);
     group.add(tBase);
 
     // Dolní obruba věže
-    const tPlinth = new THREE.Mesh(new THREE.BoxGeometry(towerW + 0.45, 0.9, towerW + 0.45), ochreMat);
-    tPlinth.position.set(tx, 0.45, tz);
+    const tPlinth = new THREE.Mesh(new THREE.BoxGeometry(towerW + 0.45, 5.9, towerW + 0.45), ochreMat);
+    tPlinth.position.set(tx, -2.05, tz);
     group.add(tPlinth);
 
     // Malé boční dveře a čtvercové okénko na čelní straně věže
@@ -1108,8 +1132,8 @@ function buildKostel(group, bounds) {
       wing.position.set(towerX + 0.2, facadeH / 2, sz);
       group.add(wing);
 
-      const wingPlinth = new THREE.Mesh(new THREE.BoxGeometry(5.85, 1.0, sideW + 0.1), ochreMat);
-      wingPlinth.position.set(towerX + 0.2, 0.5, sz);
+      const wingPlinth = new THREE.Mesh(new THREE.BoxGeometry(5.85, 6.0, sideW + 0.1), ochreMat);
+      wingPlinth.position.set(towerX + 0.2, -2.0, sz);
       group.add(wingPlinth);
     }
 
@@ -1233,7 +1257,7 @@ function buildKostel(group, bounds) {
   floorTex.repeat.set(14, 14);
   const floorMat = new THREE.MeshStandardMaterial({ map: floorTex, roughness: 0.45 });
 
-  const naveFloor = new THREE.Mesh(new THREE.CylinderGeometry(rx - 0.3, rx - 0.3, 0.2, 24), floorMat);
+  const naveFloor = new THREE.Mesh(new THREE.CylinderGeometry(rx - 0.65, rx - 0.65, 0.2, 24), floorMat);
   naveFloor.scale.set(1, 1, rz / rx);
   naveFloor.position.set(0, 0.1, centerZ);
   naveFloor.receiveShadow = true;
@@ -2774,6 +2798,7 @@ export function createNamestiMiru(scene, terrain, collisionWorld = null) {
       maxX: fountainPos.x + 3.4,
       minZ: fountainPos.z - 3.4,
       maxZ: fountainPos.z + 3.4,
+      roofY: fy + 2.2,
       points: fPts
     });
   }
@@ -2792,7 +2817,7 @@ export function createNamestiMiru(scene, terrain, collisionWorld = null) {
 
     if (collisionWorld) {
       const r = 0.35;
-      collisionWorld.addBuilding({ minX: tx - r, maxX: tx + r, minZ: tz - r, maxZ: tz + r });
+      collisionWorld.addBuilding({ minX: tx - r, maxX: tx + r, minZ: tz - r, maxZ: tz + r, roofY: ty + 5.5 });
     }
   }
 
@@ -2812,7 +2837,7 @@ export function createNamestiMiru(scene, terrain, collisionWorld = null) {
       const hd = rot === 0 ? 0.33 : 1.0;
       const cxB = fountainPos.x + bx;
       const czB = fountainPos.z + bz;
-      collisionWorld.addBuilding({ minX: cxB - hw, maxX: cxB + hw, minZ: czB - hd, maxZ: czB + hd });
+      collisionWorld.addBuilding({ minX: cxB - hw, maxX: cxB + hw, minZ: czB - hd, maxZ: czB + hd, roofY: fy + 1.1 });
     }
   }
 
@@ -2824,7 +2849,8 @@ export function createNamestiMiru(scene, terrain, collisionWorld = null) {
       minX: colPos.x - 2.3,
       maxX: colPos.x + 2.3,
       minZ: colPos.z - 1.7,
-      maxZ: colPos.z + 1.7
+      maxZ: colPos.z + 1.7,
+      roofY: cy + 12.0
     });
   }
   const colGroup = new THREE.Group();
@@ -3472,6 +3498,7 @@ export function createSportovniAreal(scene, terrain, collisionWorld = null) {
         maxZ,
         minY: wy - 0.5,
         maxY: wy + h + 0.5,
+        roofY: wy + h + 0.5,
         points: pts
       });
     }
