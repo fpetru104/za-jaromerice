@@ -25,8 +25,7 @@ const interiorBtnEl = document.getElementById('interior-btn');
 
 // Scéna, kamera, renderer
 const scene = new THREE.Scene();
-scene.background = new THREE.Color(0x87ceeb);
-scene.fog = new THREE.FogExp2(0x9bd3ef, 0.00075);
+scene.fog = new THREE.FogExp2(0xc7dce8, 0.00048);
 
 const camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.25, 3500);
 
@@ -35,18 +34,59 @@ renderer.setSize(window.innerWidth, window.innerHeight);
 renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.05;
+renderer.outputColorSpace = THREE.SRGBColorSpace;
 appEl.appendChild(renderer.domElement);
 
-// Osvětlení
-const hemiLight = new THREE.HemisphereLight(0xe0f2fe, 0x3f6212, 0.85);
+// Procedurální atmosférická obloha se sluncem a oparem u horizontu
+const sunDirVec = new THREE.Vector3(140, 145, 110).normalize();
+const skyDome = new THREE.Mesh(
+  new THREE.SphereGeometry(2800, 32, 20),
+  new THREE.ShaderMaterial({
+    side: THREE.BackSide,
+    depthWrite: false,
+    uniforms: {
+      uSunDir: { value: sunDirVec }
+    },
+    vertexShader: `
+      varying vec3 vWorldDir;
+      void main() {
+        vWorldDir = normalize(position);
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }
+    `,
+    fragmentShader: `
+      uniform vec3 uSunDir;
+      varying vec3 vWorldDir;
+      void main() {
+        vec3 d = normalize(vWorldDir);
+        float h = clamp(d.y, 0.0, 1.0);
+        vec3 zenith = vec3(0.28, 0.54, 0.82);
+        vec3 horizon = vec3(0.80, 0.88, 0.93);
+        vec3 col = mix(horizon, zenith, pow(h, 0.55));
+        float sunAmt = max(dot(d, uSunDir), 0.0);
+        col += vec3(1.0, 0.92, 0.74) * pow(sunAmt, 14.0) * 0.28;
+        col += vec3(1.0, 0.97, 0.88) * smoothstep(0.9985, 0.9998, sunAmt) * 0.9;
+        gl_FragColor = vec4(col, 1.0);
+      }
+    `
+  })
+);
+scene.add(skyDome);
+
+// Osvětlení (chladná obloha + teplý odraz země + pozdně odpolední slunce)
+const hemiLight = new THREE.HemisphereLight(0xdbeafe, 0x6b604d, 0.95);
 scene.add(hemiLight);
 
-const sunLight = new THREE.DirectionalLight(0xfffbeb, 1.35);
-sunLight.position.set(180, 260, 140);
+const sunLight = new THREE.DirectionalLight(0xfff1d6, 1.85);
+sunLight.position.set(140, 145, 110);
 sunLight.castShadow = true;
 sunLight.shadow.mapSize.set(2048, 2048);
 sunLight.shadow.camera.near = 20;
 sunLight.shadow.camera.far = 900;
+sunLight.shadow.bias = -0.0004;
+sunLight.shadow.normalBias = 0.03;
 const d = 260;
 sunLight.shadow.camera.left = -d;
 sunLight.shadow.camera.right = d;
@@ -686,9 +726,14 @@ async function init() {
     mapStats = stats;
     player.setLandmarkGroup(stats.landmarkGroup);
     player.setGroundMeshes(stats.roadMeshes);
-    trafficSystem = new TrafficSystem(scene, terrain, collisionWorld, stats.roadPaths, cars, 48);
-    createChateauPark(scene, terrain, collisionWorld);
-    createNamestiMiru(scene, terrain, collisionWorld);
+    trafficSystem = new TrafficSystem(scene, terrain, collisionWorld, stats.roadPaths, cars, 96);
+    const parkStats = createChateauPark(scene, terrain, collisionWorld);
+    const namestiMeshes = createNamestiMiru(scene, terrain, collisionWorld);
+    player.setGroundMeshes([
+      ...(stats.roadMeshes || []),
+      ...(parkStats?.walkMeshes || []),
+      ...(namestiMeshes || [])
+    ]);
     createSportovniAreal(scene, terrain, collisionWorld);
 
     // Zelený kopec Hora Ebott + štítek na vrcholu
@@ -786,9 +831,10 @@ function animate() {
 
   camera.position.set(camX, camY, camZ);
   camera.lookAt(activePos.x, targetY, activePos.z);
+  skyDome.position.copy(camera.position);
 
   // Stínová kamera sleduje hráče/auto
-  sunLight.position.set(activePos.x + 140, activePos.y + 220, activePos.z + 110);
+  sunLight.position.set(activePos.x + 140, activePos.y + 145, activePos.z + 110);
   sunLight.target.position.copy(activePos);
 
   // Aktualizace HUD

@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { wgs84ToMeters } from './geo.js';
+import { getTerrainGrassTexture } from './textures.js';
 
 const EBOTT_POS = wgs84ToMeters(15.88279, 49.10027);
 
@@ -18,6 +19,55 @@ export class TerrainSystem {
     this.meshHeights = null;
     this.bridges = [];
     this.waterways = [];
+    this.moatZones = [];
+  }
+
+  /**
+   * Zaregistruje polygony hlubokého zámeckého příkopu pro vyhloubení v terénu.
+   */
+  setMoatZones(zones) {
+    this.moatZones = zones || [];
+    this.updateGeometry();
+  }
+
+  getMoatCarve(x, z) {
+    if (!this.moatZones.length) return 0;
+    let maxDepth = 0;
+    for (let i = 0; i < this.moatZones.length; i++) {
+      const m = this.moatZones[i];
+      if (x < m.minX || x > m.maxX || z < m.minZ || z > m.maxZ) continue;
+      // Point-in-polygon
+      let inside = false;
+      const pts = m.pts;
+      for (let a = 0, b = pts.length - 1; a < pts.length; b = a++) {
+        const xi = pts[a].x, zi = pts[a].z;
+        const xj = pts[b].x, zj = pts[b].z;
+        if (((zi > z) !== (zj > z)) && (x < (xj - xi) * (z - zi) / (zj - zi + 1e-9) + xi)) {
+          inside = !inside;
+        }
+      }
+      if (!inside) continue;
+
+      let minDistSq = Infinity;
+      for (let a = 0; a < pts.length; a++) {
+        const p1 = pts[a];
+        const p2 = pts[(a + 1) % pts.length];
+        const dx = p2.x - p1.x;
+        const dz = p2.z - p1.z;
+        const lenSq = dx * dx + dz * dz;
+        const t = lenSq > 1e-6 ? Math.max(0, Math.min(1, ((x - p1.x) * dx + (z - p1.z) * dz) / lenSq)) : 0;
+        const cx = p1.x + t * dx;
+        const cz = p1.z + t * dz;
+        const dSq = (x - cx) * (x - cx) + (z - cz) * (z - cz);
+        if (dSq < minDistSq) minDistSq = dSq;
+      }
+      const dist = Math.sqrt(minDistSq);
+      const u = Math.min(1, dist / m.rampWidth);
+      const factor = u * u * (3 - 2 * u);
+      const d = factor * m.depth;
+      if (d > maxDepth) maxDepth = d;
+    }
+    return maxDepth;
   }
 
   /**
@@ -157,6 +207,9 @@ export class TerrainSystem {
     if (this.waterways.length) {
       baseH -= this.getWaterwayCarve(x, z).depth;
     }
+    if (this.moatZones.length) {
+      baseH -= this.getMoatCarve(x, z);
+    }
     return baseH;
   }
 
@@ -224,9 +277,10 @@ export class TerrainSystem {
     this.updateGeometry();
 
     const material = new THREE.MeshStandardMaterial({
+      map: getTerrainGrassTexture(),
       vertexColors: true,
-      roughness: 0.92,
-      metalness: 0.02
+      roughness: 0.94,
+      metalness: 0.01
     });
 
     this.mesh = new THREE.Mesh(geometry, material);
@@ -238,7 +292,7 @@ export class TerrainSystem {
    * Vrací přesnou výšku přímo na trojúhelníkové síti terénu v bodě (x, z).
    * Zabraňuje Z-fightingu a propadávání silnic/parků pod trojúhelníky terénu.
    */
-  getSurfaceHeight(x, z) {
+  getSurfaceHeight(x, z, entityY = null) {
     if (!this.enabled) return 0;
     let surfaceY;
     if (!this.meshHeights || !this.meshSegments || !this.meshSize) {
@@ -271,7 +325,7 @@ export class TerrainSystem {
       }
     }
 
-    // Kontrola pochozích ploch mostů (hráč i auta pak chodí/jezdí po mostovce)
+    // Kontrola pochozích ploch mostů (pokud je entita pod mostem, neportuje ji nahoru na mostovku)
     for (let i = 0; i < this.bridges.length; i++) {
       const br = this.bridges[i];
       const rx = x - br.ax;
@@ -281,7 +335,9 @@ export class TerrainSystem {
         const perpDist = Math.abs(rx * -br.dz + rz * br.dx) / br.len;
         if (perpDist <= br.halfWidth) {
           const bh = br.getHeightAtT(Math.max(0, Math.min(1, t)));
-          if (bh > surfaceY) surfaceY = bh;
+          if (bh > surfaceY && (entityY === null || entityY >= bh - 1.4)) {
+            surfaceY = bh;
+          }
         }
       }
     }
@@ -304,20 +360,36 @@ export class TerrainSystem {
         this.meshHeights[i] = y;
       }
 
-      // Barevné stínování podle výšky (údolí zelenější, kopce světlejší) + kamenitý břeh v korytech
+      // Barevné stínování podle výšky (údolí zelenější, kopce světlejší) + tráva v parku + kamenitý břeh v korytech
       const t = Math.max(0, Math.min(1, y / 75));
       let r = 0.32 + t * 0.14;
       let g = 0.48 + t * 0.1;
       let b = 0.26 + t * 0.08;
-      if (this.waterways.length) {
-        const bankT = this.getWaterwayCarve(x, z).bankT;
-        if (bankT > 0.05) {
-          r = r * (1 - bankT) + 0.36 * bankT;
-          g = g * (1 - bankT) + 0.33 * bankT;
-          b = b * (1 - bankT) + 0.28 * bankT;
+
+      // V oblasti zámeckého parku sjednotíme barvu terénu s parkovou travou (setHex správně převede sRGB -> linear)
+      const inParkArea = x >= -285 && x <= 205 && z >= 50 && z <= 490;
+      if (inParkArea) {
+        color.setHex(0x15803d);
+      } else {
+        color.setRGB(r, g, b);
+      }
+
+      if (this.moatZones.length) {
+        const md = this.getMoatCarve(x, z);
+        if (md > 0.25) {
+          const mt = Math.min(1, md / 3.4);
+          color.lerp(new THREE.Color(0x1e5622), mt);
         }
       }
-      color.setRGB(r, g, b);
+
+      if (this.waterways.length) {
+        const bankT = this.getWaterwayCarve(x, z).bankT;
+        const bankThreshold = inParkArea ? 0.55 : 0.05;
+        if (bankT > bankThreshold) {
+          const blend = inParkArea ? (bankT - 0.55) / 0.45 : bankT;
+          color.lerp(new THREE.Color(inParkArea ? 0x166534 : 0x5c5346), blend);
+        }
+      }
       colors[i * 3] = color.r;
       colors[i * 3 + 1] = color.g;
       colors[i * 3 + 2] = color.b;

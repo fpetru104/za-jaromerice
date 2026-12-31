@@ -2,20 +2,20 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { wgs84ToMeters, computeBounds, computeOrientedBounds } from './geo.js';
 import { matchLandmark, createLandmarkModel } from './landmarks.js';
-import { getFacadeTexture, getRoofTexture, createBuildingLabel } from './textures.js';
+import { getFacadeTexture, getRoofTexture, getRoadTexture, createBuildingLabel } from './textures.js';
 import { loadCuzkOrtofotoTexture, projectToOrtofotoUV } from './cuzkOrtofoto.js';
 
 const ROAD_STYLES = {
-  primary: { width: 9.0, color: 0x334155, yOffset: 0.28 },
-  secondary: { width: 7.5, color: 0x3f4b5b, yOffset: 0.26 },
-  tertiary: { width: 6.5, color: 0x475569, yOffset: 0.24 },
-  residential: { width: 5.2, color: 0x64748b, yOffset: 0.22 },
-  unclassified: { width: 4.8, color: 0x64748b, yOffset: 0.21 },
-  service: { width: 3.6, color: 0x78716c, yOffset: 0.19 },
-  track: { width: 3.0, color: 0x92400e, yOffset: 0.18 },
-  footway: { width: 1.8, color: 0xa8a29e, yOffset: 0.16 },
-  path: { width: 1.6, color: 0xa8a29e, yOffset: 0.16 },
-  cycleway: { width: 2.2, color: 0x9a3412, yOffset: 0.18 }
+  primary: { width: 9.0, texType: 'asphalt_marked', yOffset: 0.28 },
+  secondary: { width: 7.5, texType: 'asphalt_marked', yOffset: 0.26 },
+  tertiary: { width: 6.5, texType: 'asphalt_marked', yOffset: 0.24 },
+  residential: { width: 5.2, texType: 'asphalt_plain', yOffset: 0.22 },
+  unclassified: { width: 4.8, texType: 'asphalt_plain', yOffset: 0.21 },
+  service: { width: 3.6, texType: 'asphalt_plain', yOffset: 0.19 },
+  track: { width: 3.0, texType: 'track', yOffset: 0.18 },
+  footway: { width: 1.8, texType: 'footway', yOffset: 0.16 },
+  path: { width: 1.6, texType: 'footway', yOffset: 0.16 },
+  cycleway: { width: 2.2, texType: 'track', yOffset: 0.18 }
 };
 
 const OSM_COLOR_ALIASES = {
@@ -139,10 +139,17 @@ export async function loadMapWorld(scene, terrain, collisionWorld) {
     if (!geom || !geom.coordinates) continue;
 
     if (geom.type === 'Polygon' && props.building) {
+      if (feature.id === 'way/1053581828' || feature.id === 'way/1053581829') continue;
       const ring = geom.coordinates[0];
       if (!ring || ring.length < 4) continue;
 
       const pts = ring.slice(0, -1).map(([lon, lat]) => wgs84ToMeters(lon, lat));
+      if (feature.id === 'way/358381417') {
+        for (const p of pts) {
+          p.x -= 0.25;
+          p.z += 1.1;
+        }
+      }
       const bounds = computeBounds(pts);
       const baseY = terrain.getHeight(bounds.centerX, bounds.centerZ);
 
@@ -229,7 +236,8 @@ export async function loadMapWorld(scene, terrain, collisionWorld) {
         landmarkGroup.add(createLandmarkModel(landmarkType, bounds, baseY, obb, collisionWorld));
         if (props.name) {
           const cleanName = props.name.replace(/\s*\(ve výstavbě\)/i, '');
-          labelGroup.add(createBuildingLabel(cleanName, obb.centerX, baseY + 34, obb.centerZ));
+          const labelY = landmarkType === 'kostel' ? baseY + 51 : baseY + 34;
+          labelGroup.add(createBuildingLabel(cleanName, obb.centerX, labelY, obb.centerZ));
         }
         landmarkCount++;
         if (
@@ -303,16 +311,17 @@ export async function loadMapWorld(scene, terrain, collisionWorld) {
       }
 
       // Střecha podle `roof:shape` nebo chytré typologie (natočená přesně podle obvodových zdí OBB)
-      const roofShape = resolveRoofShape(props, facadeStyle);
+      const roofShape = feature.id === 'way/358383658' ? 'flat' : resolveRoofShape(props, facadeStyle);
       const obbRoof = computeOrientedBounds(renderPts);
       const rectangularity = area / Math.max(1, obbRoof.length * obbRoof.thickness);
-      const isComplexShape = renderPts.length > 10 || rectangularity < 0.65;
+      const isComplexShape = renderPts.length > 10 || rectangularity < 0.78;
+      const useFlatRoof = roofShape === 'flat' || isComplexShape;
       const roofH = Math.min(3.6, Math.max(1.5, obbRoof.thickness * 0.24));
-      const defaultRoofHex = roofShape === 'flat' ? 0x94a3b8 : 0xb84528;
+      const defaultRoofHex = useFlatRoof ? 0x94a3b8 : 0xb84528;
       const roofColor = parseOsmColor(props['roof:colour'], defaultRoofHex);
 
       let roofGeo = null;
-      if (roofShape === 'flat' || isComplexShape) {
+      if (useFlatRoof) {
         roofGeo = createFlatPolygonGeometry(renderPts, baseY + height)?.toNonIndexed() || null;
       } else if (roofShape === 'gabled') {
         roofGeo = createGabledRoofGeometry(renderPts, obbRoof, baseY + height, roofH);
@@ -332,7 +341,7 @@ export async function loadMapWorld(scene, terrain, collisionWorld) {
 
         // Záložní/přepínatelná procedurální střecha s `roof:colour`
         applyVertexColor(roofGeo, roofColor);
-        const roofMatKey = roofShape === 'flat' ? 'flat' : 'tile';
+        const roofMatKey = useFlatRoof ? 'flat' : 'tile';
         let rBucket = roofGeomsByStyle.get(roofMatKey);
         if (!rBucket) {
           rBucket = [];
@@ -350,15 +359,20 @@ export async function loadMapWorld(scene, terrain, collisionWorld) {
 
       buildingCount++;
     } else if (geom.type === 'LineString' && props.highway) {
+      if (feature.id === 'way/1424222923' || feature.id === 'way/1424222924') continue;
       const style = ROAD_STYLES[props.highway] || ROAD_STYLES.residential;
       const pts = geom.coordinates.map(([lon, lat]) => wgs84ToMeters(lon, lat));
+      // Servisní silnice na náměstí Míru nesmí oddělovat parkoviště – náměstí je souvislá dlažba
+      if (props.highway === 'service' && pts.some((p) => p.x >= 145 && p.x <= 228 && p.z >= -32 && p.z <= 42)) {
+        continue;
+      }
       const bridgeLift = props.bridge === 'yes' ? 0.42 : 0;
       const ribbon = createRibbonGeometry(pts, style.width, style.yOffset + bridgeLift, terrain);
       if (ribbon) {
-        let bucket = roadGeomsByColor.get(style.color);
+        let bucket = roadGeomsByColor.get(style.texType);
         if (!bucket) {
           bucket = [];
-          roadGeomsByColor.set(style.color, bucket);
+          roadGeomsByColor.set(style.texType, bucket);
         }
         bucket.push(ribbon);
         roadCount++;
@@ -368,7 +382,7 @@ export async function loadMapWorld(scene, terrain, collisionWorld) {
         for (let i = 1; i < pts.length; i++) {
           totalLen += Math.hypot(pts[i].x - pts[i - 1].x, pts[i].z - pts[i - 1].z);
         }
-        if (totalLen >= 45) {
+        if (totalLen >= 18) {
           roadPaths.push(pts);
         }
       }
@@ -475,14 +489,15 @@ export async function loadMapWorld(scene, terrain, collisionWorld) {
     }
   }
 
-  // Sloučení silnic podle barvy
+  // Sloučení silnic podle typu textury
   const roadMeshes = [];
-  for (const [colorHex, geoms] of roadGeomsByColor.entries()) {
+  for (const [texType, geoms] of roadGeomsByColor.entries()) {
     const merged = mergeGeometries(geoms, false);
     if (!merged) continue;
     const mat = new THREE.MeshStandardMaterial({
-      color: colorHex,
-      roughness: 0.92,
+      map: getRoadTexture(texType),
+      roughness: 0.9,
+      metalness: 0.03,
       side: THREE.DoubleSide,
       polygonOffset: true,
       polygonOffsetFactor: -3,

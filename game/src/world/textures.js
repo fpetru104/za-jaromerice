@@ -189,19 +189,25 @@ export function getRoofTexture(style = 'tile') {
       ctx.fillRect((i * 59) % 256, (i * 97) % 256, 3, 3);
     }
   } else {
-    // Pálená střešní taška
-    ctx.fillStyle = '#9a3412';
+    // Pálená střešní taška s přirozenou variací odstínů a výraznější kresbou
+    ctx.fillStyle = '#c86042';
     ctx.fillRect(0, 0, 256, 256);
 
-    for (let y = 0; y < 256; y += 24) {
-      ctx.fillStyle = 'rgba(0,0,0,0.22)';
-      ctx.fillRect(0, y, 256, 3);
-      for (let x = (y % 48 === 0 ? 0 : 12); x < 256; x += 24) {
-        ctx.fillStyle = 'rgba(255,255,255,0.07)';
-        ctx.fillRect(x, y + 3, 18, 18);
-        ctx.fillStyle = 'rgba(0,0,0,0.12)';
-        ctx.fillRect(x + 20, y + 3, 4, 21);
+    const rowH = 20;
+    const colW = 24;
+    for (let row = 0; row * rowH < 256; row++) {
+      const y = row * rowH;
+      const offsetX = (row % 2) * (colW / 2);
+      for (let col = -1; col * colW < 256 + colW; col++) {
+        const x = col * colW + offsetX;
+        const shade = ((row * 31 + col * 17) & 7) - 3;
+        ctx.fillStyle = shade > 0 ? `rgba(255,245,230,${shade * 0.025})` : `rgba(30,10,5,${-shade * 0.03})`;
+        ctx.fillRect(x, y, colW - 2, rowH - 2);
+        ctx.fillStyle = 'rgba(20,8,4,0.28)';
+        ctx.fillRect(x + colW - 2, y, 2, rowH);
       }
+      ctx.fillStyle = 'rgba(20,8,4,0.34)';
+      ctx.fillRect(0, y + rowH - 2, 256, 2);
     }
   }
 
@@ -209,7 +215,114 @@ export function getRoofTexture(style = 'tile') {
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.RepeatWrapping;
   tex.colorSpace = THREE.SRGBColorSpace;
-  tex.repeat.set(1 / 4.0, 1 / 4.0);
+  tex.anisotropy = 4;
+  tex.repeat.set(1 / 3.2, 1 / 3.2);
+
+  textureCache.set(key, tex);
+  return tex;
+}
+
+/**
+ * Vytvoří realistickou texturu vozovky (zrnitý asfalt, bílé pruhy, dlažba chodníku).
+ */
+export function getRoadTexture(type = 'asphalt_plain') {
+  const key = `road:${type}`;
+  if (textureCache.has(key)) return textureCache.get(key);
+
+  const canvas = document.createElement('canvas');
+  canvas.width = 256;
+  canvas.height = 512;
+  const ctx = canvas.getContext('2d');
+
+  if (type === 'footway') {
+    ctx.fillStyle = '#a3a8ae';
+    ctx.fillRect(0, 0, 256, 512);
+    for (let i = 0; i < 1600; i++) {
+      ctx.fillStyle = i % 2 === 0 ? 'rgba(255,255,255,0.05)' : 'rgba(0,0,0,0.06)';
+      ctx.fillRect((i * 73) % 256, (i * 139) % 512, 3, 3);
+    }
+    ctx.fillStyle = 'rgba(40,48,58,0.22)';
+    for (let y = 0; y < 512; y += 32) ctx.fillRect(0, y, 256, 2);
+    ctx.fillRect(0, 0, 8, 512);
+    ctx.fillRect(248, 0, 8, 512);
+  } else if (type === 'track') {
+    ctx.fillStyle = '#8b5e3c';
+    ctx.fillRect(0, 0, 256, 512);
+    for (let i = 0; i < 2000; i++) {
+      ctx.fillStyle = i % 2 === 0 ? 'rgba(255,235,205,0.07)' : 'rgba(30,18,8,0.12)';
+      ctx.fillRect((i * 67) % 256, (i * 113) % 512, 4, 4);
+    }
+  } else {
+    // Asfalt s jemnou zrnitostí a opotřebením kolejí
+    ctx.fillStyle = type === 'asphalt_marked' ? '#3d444e' : '#4a525e';
+    ctx.fillRect(0, 0, 256, 512);
+
+    for (let i = 0; i < 3200; i++) {
+      ctx.fillStyle = i % 2 === 0 ? 'rgba(255,255,255,0.045)' : 'rgba(10,14,20,0.09)';
+      ctx.fillRect((i * 53) % 256, (i * 197) % 512, 2, 2);
+    }
+
+    // Jemné ztmavení v jízdních stopách
+    ctx.fillStyle = 'rgba(15,20,28,0.12)';
+    ctx.fillRect(46, 0, 44, 512);
+    ctx.fillRect(166, 0, 44, 512);
+
+    // Zvýšený světlejší obrubník po stranách vozovky
+    ctx.fillStyle = '#7b838e';
+    ctx.fillRect(0, 0, 8, 512);
+    ctx.fillRect(248, 0, 8, 512);
+
+    if (type === 'asphalt_marked') {
+      // Okrajové vodicí čáry + přerušovaná středová čára
+      ctx.fillStyle = 'rgba(241,245,249,0.75)';
+      ctx.fillRect(14, 0, 5, 512);
+      ctx.fillRect(237, 0, 5, 512);
+
+      ctx.fillStyle = 'rgba(248,250,252,0.86)';
+      ctx.fillRect(124, 32, 8, 192);
+      ctx.fillRect(124, 288, 8, 192);
+    }
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.wrapS = THREE.ClampToEdgeWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
+  // v je v metrech (1 dlaždice = 12 m délky silnice)
+  tex.repeat.set(1, 1 / 12.0);
+
+  textureCache.set(key, tex);
+  return tex;
+}
+
+/**
+ * Jemná přírodní textura louky / terénu.
+ */
+export function getTerrainGrassTexture() {
+  const key = 'terrain:grass';
+  if (textureCache.has(key)) return textureCache.get(key);
+
+  const canvas = document.createElement('canvas');
+  canvas.width = 512;
+  canvas.height = 512;
+  const ctx = canvas.getContext('2d');
+  ctx.fillStyle = '#e5ead8';
+  ctx.fillRect(0, 0, 512, 512);
+
+  for (let i = 0; i < 6500; i++) {
+    const x = (i * 89) % 512;
+    const y = (i * 151) % 512;
+    ctx.fillStyle = i % 3 === 0 ? 'rgba(255,255,255,0.08)' : 'rgba(45,65,30,0.07)';
+    ctx.fillRect(x, y, 4, 4);
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
+  tex.repeat.set(360, 360);
 
   textureCache.set(key, tex);
   return tex;

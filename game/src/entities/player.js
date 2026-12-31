@@ -51,7 +51,7 @@ export class PlayerController {
     this.raycaster.set(this.rayOrigin, this.downDir);
     this.raycaster.far = 4.0;
     const hits = this.raycaster.intersectObjects(this.groundMeshes, false);
-    return hits.length > 0 ? hits[0].point.y : -Infinity;
+    return hits.length > 0 ? hits[0].point.y + 0.03 : -Infinity;
   }
 
   setCars(cars) {
@@ -318,7 +318,9 @@ export class PlayerController {
   }
 
   snapToTerrain() {
-    this.position.y = this.terrain.getSurfaceHeight(this.position.x, this.position.z);
+    const terrainY = this.terrain.getSurfaceHeight(this.position.x, this.position.z);
+    const roadY = this.getRoadSurfaceHeight(this.position.x, this.position.z, terrainY);
+    this.position.y = Math.max(terrainY, roadY);
     this.mesh.position.copy(this.position);
   }
 
@@ -433,7 +435,7 @@ export class PlayerController {
     }
 
     const carRoofY = this.resolveCarCollisions();
-    const terrainYAfter = this.indoorMode ? 0 : this.terrain.getSurfaceHeight(this.position.x, this.position.z);
+    const terrainYAfter = this.indoorMode ? 0 : this.terrain.getSurfaceHeight(this.position.x, this.position.z, this.position.y);
     const roadYAfter = this.getRoadSurfaceHeight(this.position.x, this.position.z, this.position.y);
     const customRoofAfter = this.getCustomLandmarkHeight(this.position.x, this.position.z, this.position.y);
     const activeColForRoof = this.indoorMode ? this.indoorCollisionWorld : this.collisionWorld;

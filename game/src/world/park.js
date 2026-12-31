@@ -9,6 +9,34 @@ import { wgs84ToMeters } from './geo.js';
 export function createChateauPark(scene, terrain, collisionWorld = null) {
   const group = new THREE.Group();
 
+  // Hluboký zámecký příkop na obou stranách a pod vstupním mostkem k zámku
+  const moatPts = [
+    { x: 105.0, z: 37.5 },
+    { x: 136.0, z: 35.5 },
+    { x: 147.0, z: 37.5 },
+    { x: 175.0, z: 51.5 },
+    { x: 179.0, z: 65.0 },
+    { x: 175.0, z: 82.0 },
+    { x: 162.0, z: 80.0 },
+    { x: 158.0, z: 62.0 },
+    { x: 138.0, z: 53.0 },
+    { x: 130.0, z: 52.0 },
+    { x: 107.0, z: 52.5 }
+  ];
+  const moatXs = moatPts.map((p) => p.x);
+  const moatZs = moatPts.map((p) => p.z);
+  terrain.setMoatZones([
+    {
+      minX: Math.min(...moatXs) - 1,
+      maxX: Math.max(...moatXs) + 1,
+      minZ: Math.min(...moatZs) - 1,
+      maxZ: Math.max(...moatZs) + 1,
+      pts: moatPts,
+      rampWidth: 2.6,
+      depth: 3.6
+    }
+  ]);
+
   const hedgeMat = new THREE.MeshStandardMaterial({ color: 0x1b5e20, roughness: 0.9 });
   const topiaryMat = new THREE.MeshStandardMaterial({ color: 0x2e7d32, roughness: 0.85 });
   const gravelMat = new THREE.MeshStandardMaterial({
@@ -33,6 +61,7 @@ export function createChateauPark(scene, terrain, collisionWorld = null) {
   };
 
   // Písková cesta dělená po 8m úsecích přesně kopírujících povrch terénu (bez Z-fightingu)
+  const walkMeshes = [];
   const addPath = (x, z, w, d, rotY = 0) => {
     const cos = Math.cos(-rotY);
     const sin = Math.sin(-rotY);
@@ -73,6 +102,7 @@ export function createChateauPark(scene, terrain, collisionWorld = null) {
     mesh.receiveShadow = true;
     mesh.renderOrder = 4;
     group.add(mesh);
+    walkMeshes.push(mesh);
   };
 
   const parkGrassMat = new THREE.MeshStandardMaterial({
@@ -352,6 +382,7 @@ export function createChateauPark(scene, terrain, collisionWorld = null) {
   rondelPath.receiveShadow = true;
   rondelPath.renderOrder = 4;
   group.add(rondelPath);
+  walkMeshes.push(rondelPath);
 
   // Okruh živého plotu uprostřed rondelu (místo fontány)
   const ringRadius = 6.5;
@@ -535,81 +566,127 @@ export function createChateauPark(scene, terrain, collisionWorld = null) {
   const wallMat = new THREE.MeshStandardMaterial({ color: 0xbcb3a3, roughness: 0.9 });
   const wallCapMat = new THREE.MeshStandardMaterial({ color: 0x78716c, roughness: 0.85 });
 
-  const wallChains = [
-    // Jihozápadní, jižní a jihovýchodní obvod podél silnic až k brance u mostu
-    [
-      { x: -271.3, z: 233.4 },
-      { x: -166.3, z: 442.0 },
-      { x: -151.2, z: 472.1 },
-      { x: -135.7, z: 479.2 },
-      { x: -1.6, z: 389.8 },
-      { x: 33.3, z: 365.4 },
-      { x: 39.0, z: 365.7 },
-      { x: 44.6, z: 372.9 },
-      { x: 133.86, z: 303.74 }
-    ],
-    // Pokračování zdi za brankou až přesně ke břehu řeky Rokytné
-    [
-      { x: 136.51, z: 301.62 },
-      { x: 180.1, z: 265.8 },
-      { x: 184.9, z: 240.3 },
-      { x: 187.2, z: 236.2 }
-    ],
-    // Východní obvod od severního břehu řeky podél silnice Dobrovského až k bráně u pěší cesty (z = 155.9)
-    [
-      { x: 190.9, z: 226.6 },
-      { x: 190.6, z: 217.0 },
-      { x: 185.3, z: 210.3 },
-      { x: 189.5, z: 158.3 }
-    ],
-    // Pokračování zdi za černou kovovou bránou podél Dobrovského a nám. Míru až k zámku
-    [
-      { x: 189.6, z: 153.0 },
-      { x: 189.7, z: 128.4 },
-      { x: 189.6, z: 121.1 },
-      { x: 187.9, z: 98.7 },
-      { x: 185.1, z: 81.1 },
-      { x: 181.3, z: 64.1 },
-      { x: 179.0, z: 54.9 },
-      { x: 176.5, z: 50.3 },
-      { x: 174.9, z: 49.1 },
-      { x: 147.8, z: 36.0 },
-      { x: 145.2, z: 33.2 },
-      { x: 139.04, z: 57.43 }
-    ],
-    // Zeď od pravého pilíře zámecké brány podél náměstí a Helfertovy (na straně zámku a kostela)
-    [
-      { x: 130.42, z: 54.87 },
-      { x: 138.5, z: 31.2 },
-      { x: 131.5, z: 31.8 },
-      { x: 125.6, z: 32.0 },
-      { x: 103.8, z: 34.7 },
-      { x: 94.6, z: 25.0 },
-      { x: 91.0, z: 27.5 },
-      { x: 87.8, z: 29.5 },
-      { x: 55.5, z: 48.0 },
-      { x: 49.5, z: 51.5 },
-      { x: 64.5, z: 62.5 }
-    ]
-  ];
-
-  const wallSegs = [];
   const wallH = 4.0;
   const wallThick = 0.7;
 
-  for (const chain of wallChains) {
+  const wallChains = [
+    // Jihozápadní, jižní a jihovýchodní obvod podél silnic až k brance u mostu
+    {
+      h: wallH,
+      pts: [
+        { x: -271.3, z: 233.4 },
+        { x: -166.3, z: 442.0 },
+        { x: -151.2, z: 472.1 },
+        { x: -135.7, z: 479.2 },
+        { x: -1.6, z: 389.8 },
+        { x: 33.3, z: 365.4 },
+        { x: 39.0, z: 365.7 },
+        { x: 44.6, z: 372.9 },
+        { x: 133.86, z: 303.74 }
+      ]
+    },
+    // Pokračování zdi za brankou až přesně ke břehu řeky Rokytné
+    {
+      h: wallH,
+      pts: [
+        { x: 136.51, z: 301.62 },
+        { x: 180.1, z: 265.8 },
+        { x: 184.9, z: 240.3 },
+        { x: 187.2, z: 236.2 }
+      ]
+    },
+    // Východní obvod od severního břehu řeky podél silnice Dobrovského až k bráně u pěší cesty (z = 155.9)
+    {
+      h: wallH,
+      pts: [
+        { x: 190.9, z: 226.6 },
+        { x: 190.6, z: 217.0 },
+        { x: 185.3, z: 210.3 },
+        { x: 189.5, z: 158.3 }
+      ]
+    },
+    // Pokračování zdi za černou kovovou bránou podél Dobrovského k malé brance (z = 129.7)
+    {
+      h: wallH,
+      pts: [
+        { x: 189.6, z: 153.0 },
+        { x: 189.7, z: 129.7 }
+      ]
+    },
+    // Pokračování zdi za malou průhlednou brankou (z = 127.1) podél Dobrovského a nám. Míru až k zámku
+    {
+      h: wallH,
+      pts: [
+        { x: 189.7, z: 127.1 },
+        { x: 189.6, z: 121.1 },
+        { x: 187.9, z: 98.7 },
+        { x: 185.1, z: 81.1 },
+        { x: 181.3, z: 64.1 },
+        { x: 179.0, z: 54.9 },
+        { x: 176.5, z: 50.3 },
+        { x: 174.9, z: 49.1 },
+        { x: 147.8, z: 36.0 },
+        { x: 145.2, z: 33.2 }
+      ]
+    },
+    // Zeď od zámeckého mostku podél náměstí a Helfertovy (na straně zámku a kostela) – pod mostkem je volný průchod příkopem
+    {
+      h: 2.0,
+      pts: [
+        { x: 138.5, z: 31.2 },
+        { x: 131.5, z: 31.8 },
+        { x: 125.6, z: 32.0 },
+        { x: 103.8, z: 34.7 },
+        { x: 94.6, z: 25.0 },
+        { x: 91.0, z: 27.5 },
+        { x: 87.8, z: 29.5 },
+        { x: 55.5, z: 48.0 },
+        { x: 49.5, z: 51.5 },
+        { x: 64.5, z: 62.5 }
+      ]
+    },
+    // Severozápadní a severní obvodová zeď parku od rohu u lihovaru podél Helfertovy až před kostel a k zámku
+    {
+      h: 4.5,
+      pts: [
+        { x: 74.5, z: 107.5, h: 4.5 },
+        { x: 27.5, z: 107.5, h: 4.5 },
+        { x: 18.5, z: 107.8, h: 4.5 },
+        { x: 0.5, z: 104.2, h: 4.0 },
+        { x: -5.5, z: 102.6, h: 3.6 },
+        { x: -22.2, z: 97.6, h: 3.4 },
+        { x: -30.5, z: 95.6, h: 3.2 },
+        { x: -37.2, z: 92.8, h: 3.2 },
+        { x: -45.2, z: 90.0, h: 3.0 },
+        { x: -55.0, z: 80.5, h: 3.0 },
+        { x: -65.5, z: 73.8, h: 3.0 },
+        { x: -83.5, z: 56.5, h: 2.8 },
+        { x: -91.5, z: 68.0, h: 2.0 },
+        { x: -101.0, z: 82.0, h: 1.2 },
+        { x: -110.5, z: 96.0, h: 0.35 }
+      ]
+    }
+  ];
+
+  const wallSegs = [];
+
+  wallChains.forEach(({ h: segH, pts: chain }) => {
     for (let i = 0; i < chain.length - 1; i++) {
       const a = chain[i];
       const b = chain[i + 1];
+      const ha = a.h ?? segH;
+      const hb = b.h ?? segH;
       const dx = b.x - a.x;
       const dz = b.z - a.z;
       const totalLen = Math.hypot(dx, dz);
-      const subCount = Math.max(1, Math.ceil(totalLen / 12));
+      const stepLen = Math.abs(ha - hb) > 0.05 ? 4.0 : 12.0;
+      const subCount = Math.max(1, Math.ceil(totalLen / stepLen));
       const rotY = -Math.atan2(dz, dx);
 
       for (let s = 0; s < subCount; s++) {
         const t0 = s / subCount;
         const t1 = (s + 1) / subCount;
+        const tMid = (t0 + t1) * 0.5;
         const ax = a.x + dx * t0;
         const az = a.z + dz * t0;
         const bx = a.x + dx * t1;
@@ -617,9 +694,13 @@ export function createChateauPark(scene, terrain, collisionWorld = null) {
         const mx = (ax + bx) * 0.5;
         const mz = (az + bz) * 0.5;
         const segLen = Math.hypot(bx - ax, bz - az) + 0.15;
-        const my = terrain.getSurfaceHeight(mx, mz);
+        const rawY = terrain.getSurfaceHeight(mx, mz);
+        const moatDrop = terrain.getMoatCarve ? terrain.getMoatCarve(mx, mz) : 0;
+        const my = rawY;
+        const localH = ha + (hb - ha) * tMid;
+        const effectiveH = localH + moatDrop;
 
-        wallSegs.push({ x: mx, y: my, z: mz, len: segLen, rotY });
+        wallSegs.push({ x: mx, y: my, z: mz, len: segLen, rotY, h: effectiveH });
 
         if (collisionWorld) {
           const halfT = wallThick * 0.5;
@@ -636,13 +717,13 @@ export function createChateauPark(scene, terrain, collisionWorld = null) {
             maxX: Math.max(ax, bx) + halfT,
             minZ: Math.min(az, bz) - halfT,
             maxZ: Math.max(az, bz) + halfT,
-            roofY: my + wallH,
+            roofY: my + effectiveH,
             points: pts
           });
         }
       }
     }
-  }
+  });
 
   if (wallSegs.length > 0) {
     const unitBox = new THREE.BoxGeometry(1, 1, 1);
@@ -654,14 +735,17 @@ export function createChateauPark(scene, terrain, collisionWorld = null) {
     capInst.receiveShadow = true;
 
     const dummy = new THREE.Object3D();
+    const depthBelow = 8.0;
     wallSegs.forEach((seg, idx) => {
-      dummy.position.set(seg.x, seg.y + wallH * 0.5 - 0.1, seg.z);
+      const sh = seg.h;
+      const totalH = sh + depthBelow;
+      dummy.position.set(seg.x, seg.y + (sh - depthBelow) * 0.5 - 0.1, seg.z);
       dummy.rotation.set(0, seg.rotY, 0);
-      dummy.scale.set(seg.len, wallH, wallThick);
+      dummy.scale.set(seg.len, totalH, wallThick);
       dummy.updateMatrix();
       wallInst.setMatrixAt(idx, dummy.matrix);
 
-      dummy.position.set(seg.x, seg.y + wallH - 0.04, seg.z);
+      dummy.position.set(seg.x, seg.y + sh - 0.04, seg.z);
       dummy.scale.set(seg.len + 0.04, 0.18, wallThick + 0.16);
       dummy.updateMatrix();
       capInst.setMatrixAt(idx, dummy.matrix);
@@ -671,6 +755,205 @@ export function createChateauPark(scene, terrain, collisionWorld = null) {
     group.add(wallInst);
     group.add(capInst);
   }
+
+  // Zeleň (tráva, stromy a keře) v západním předpolí zámku u Helfertovy a kostela (mimo hluboký příkop)
+  const forecourtPolys = [
+    [
+      { x: 103.5, z: 35.5 },
+      { x: 94.5, z: 26.5 },
+      { x: 56.5, z: 48.5 },
+      { x: 65.5, z: 61.5 },
+      { x: 84.0, z: 62.0 },
+      { x: 99.0, z: 50.0 }
+    ]
+  ];
+  for (const poly of forecourtPolys) {
+    const fShape = new THREE.Shape();
+    poly.forEach((p, idx) => {
+      if (idx === 0) fShape.moveTo(p.x, -p.z);
+      else fShape.lineTo(p.x, -p.z);
+    });
+    fShape.closePath();
+    const fGeo = new THREE.ShapeGeometry(fShape);
+    fGeo.rotateX(-Math.PI / 2);
+    const fPos = fGeo.attributes.position;
+    for (let i = 0; i < fPos.count; i++) {
+      const vx = fPos.getX(i);
+      const vz = fPos.getZ(i);
+      fPos.setY(i, terrain.getSurfaceHeight(vx, vz) + 0.12);
+    }
+    fGeo.computeVertexNormals();
+    const fMesh = new THREE.Mesh(fGeo, parkGrassMat);
+    fMesh.receiveShadow = true;
+    fMesh.renderOrder = 1;
+    group.add(fMesh);
+  }
+
+  const forecourtTrees = [
+    [92.0, 33.5, 1.15],
+    [84.0, 38.0, 1.05],
+    [76.5, 43.5, 1.2],
+    [69.0, 49.5, 0.95],
+    [88.0, 45.0, 1.0],
+    [79.5, 52.0, 1.1]
+  ];
+  for (const [tx, tz, sc] of forecourtTrees) {
+    const ty = terrain.getSurfaceHeight(tx, tz);
+    const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.2 * sc, 0.3 * sc, 2.8 * sc, 7), trunkMat);
+    trunk.position.set(tx, ty + 1.4 * sc, tz);
+    trunk.castShadow = true;
+    group.add(trunk);
+
+    const crown = new THREE.Mesh(new THREE.DodecahedronGeometry(2.1 * sc, 1), crownMat);
+    crown.position.set(tx, ty + 3.8 * sc, tz);
+    crown.scale.set(1, 1.12, 1);
+    crown.castShadow = true;
+    crown.receiveShadow = true;
+    group.add(crown);
+
+    if (collisionWorld) {
+      const r = 0.34 * sc;
+      collisionWorld.addBuilding({ minX: tx - r, maxX: tx + r, minZ: tz - r, maxZ: tz + r, roofY: ty + 5.5 * sc });
+    }
+  }
+
+  const forecourtBushes = [
+    [96.5, 33.0, 0.9], [90.0, 39.5, 1.05], [81.5, 46.5, 0.9],
+    [73.5, 55.0, 1.0], [64.0, 52.5, 0.85], [93.5, 48.0, 0.85]
+  ];
+  for (const [bx, bz, sc] of forecourtBushes) {
+    const by = terrain.getSurfaceHeight(bx, bz);
+    const bush = new THREE.Mesh(new THREE.DodecahedronGeometry(0.85 * sc, 1), hedgeMat);
+    bush.position.set(bx, by + 0.52 * sc, bz);
+    bush.scale.set(1.2, 0.78, 1.2);
+    bush.castShadow = true;
+    bush.receiveShadow = true;
+    group.add(bush);
+  }
+
+  // Náhodně rozmístěné listnaté stromy na východním trávníku mezi zámkem a obvodovou zdí
+  const eastLawnCrownAltMat = new THREE.MeshStandardMaterial({ color: 0x388e3c, roughness: 0.86 });
+  const eastLawnTrees = [
+    [176.2, 60.0, 0.9],
+    [178.0, 70.5, 1.05],
+    [176.0, 81.5, 1.15],
+    [182.2, 87.5, 0.95],
+    [177.5, 96.0, 1.2],
+    [184.5, 104.5, 1.0],
+    [175.0, 107.0, 1.25],
+    [166.0, 111.0, 1.1],
+    [182.0, 116.5, 1.15],
+    [171.5, 119.5, 0.95],
+    [159.5, 117.5, 1.2],
+    [178.5, 128.0, 1.3],
+    [166.0, 129.5, 1.05],
+    [154.0, 124.5, 1.15],
+    [184.5, 134.5, 0.9],
+    [172.0, 138.5, 1.2],
+    [160.5, 137.0, 1.0],
+    [179.0, 143.0, 1.05],
+    // Západní parter u křížové cesty pod kostelem a zdí
+    [-4.0, 118.0, 1.05],
+    [-11.0, 115.5, 0.95],
+    [-15.5, 124.0, 1.1],
+    [3.5, 117.5, 1.0],
+    [7.5, 124.0, 0.9],
+    [15.5, 119.5, 1.15],
+    [21.0, 126.5, 0.95],
+    [-13.0, 136.5, 1.05],
+    [-21.5, 135.0, 1.15],
+    [1.0, 141.0, 0.95],
+    [12.5, 145.5, 1.1],
+    [22.5, 148.5, 0.9],
+    // Východní pás podél obvodové zdi od pravého živého plotu k řece
+    [182.0, 169.5, 0.95],
+    [180.0, 177.5, 1.05],
+    [178.5, 186.5, 1.0],
+    [177.0, 195.5, 1.1],
+    [181.5, 204.5, 0.95],
+    [183.5, 213.5, 1.05],
+    [177.5, 218.5, 1.1],
+    // Jižní trojúhelník na ostrově mezi cestou k bráně a řekou
+    [48.5, 290.0, 1.1],
+    [58.0, 288.5, 1.25],
+    [69.0, 291.5, 1.0],
+    [81.0, 294.0, 1.3],
+    [93.0, 295.0, 1.15],
+    [105.0, 295.5, 0.95],
+    [52.5, 303.0, 1.2],
+    [64.5, 304.5, 1.05],
+    [76.5, 306.0, 1.35],
+    [89.5, 307.0, 1.0],
+    [100.5, 304.0, 1.15],
+    [57.5, 317.0, 1.1],
+    [69.5, 319.5, 1.25],
+    [81.0, 318.0, 0.95],
+    [62.0, 330.0, 1.05],
+    // Velká jižní louka u rondelu (místo vrb více listnatých stromů)
+    [-142.0, 370.0, 1.25],
+    [-132.0, 352.0, 1.05],
+    [-125.0, 388.0, 1.35],
+    [-116.0, 342.0, 1.15],
+    [-112.0, 368.0, 0.95],
+    [-108.0, 405.0, 1.3],
+    [-98.0, 335.0, 1.2],
+    [-94.0, 360.0, 1.4],
+    [-90.0, 390.0, 1.05],
+    [-82.0, 412.0, 1.25],
+    [-76.0, 345.0, 1.1],
+    [-72.0, 375.0, 1.35],
+    [-64.0, 328.0, 1.0],
+    [-60.0, 395.0, 1.2],
+    [-52.0, 352.0, 1.3],
+    [-44.0, 378.0, 1.05],
+    [-34.0, 335.0, 1.25],
+    [-26.0, 362.0, 1.15],
+    // Vzrostlé listnaté stromy v prostranství u ZŠ Otokara Březiny / Svatého Josefa
+    [-18.5, -21.5, 1.35],
+    [-11.0, -23.0, 1.5],
+    [-4.5, -18.5, 1.25],
+    [-12.5, -12.0, 1.4],
+    [-5.0, -6.5, 1.3],
+    [-6.0, 12.5, 1.55],
+    [2.0, 14.0, 1.3],
+    [-8.5, 23.0, 1.45],
+    [1.5, 25.5, 1.6],
+    [-5.5, 34.0, 1.35],
+    [3.5, 36.5, 1.45],
+    [-12.0, 39.5, 1.25],
+    [-17.5, 48.0, 1.5],
+    [-7.5, 46.5, 1.35],
+    [2.5, 49.0, 1.25],
+    [-21.0, 58.0, 1.4],
+    [-11.5, 59.5, 1.6],
+    [-1.5, 57.5, 1.3],
+    [-23.5, 70.0, 1.55],
+    [-13.5, 72.0, 1.35],
+    [-4.0, 69.5, 1.45],
+    [-18.0, 82.0, 1.3],
+    [-7.5, 83.0, 1.5]
+  ];
+  eastLawnTrees.forEach(([tx, tz, sc], idx) => {
+    const ty = terrain.getSurfaceHeight(tx, tz);
+    const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.19 * sc, 0.29 * sc, 2.7 * sc, 7), trunkMat);
+    trunk.position.set(tx, ty + 1.35 * sc, tz);
+    trunk.castShadow = true;
+    group.add(trunk);
+
+    const cMat = idx % 2 === 0 ? crownMat : eastLawnCrownAltMat;
+    const crown = new THREE.Mesh(new THREE.DodecahedronGeometry(2.05 * sc, 1), cMat);
+    crown.position.set(tx, ty + 3.7 * sc, tz);
+    crown.scale.set(1.05, 1.12, 0.98);
+    crown.rotation.y = (idx * 1.37) % (Math.PI * 2);
+    crown.castShadow = true;
+    crown.receiveShadow = true;
+    group.add(crown);
+
+    if (collisionWorld) {
+      const r = 0.34 * sc;
+      collisionWorld.addBuilding({ minX: tx - r, maxX: tx + r, minZ: tz - r, maxZ: tz + r, roofY: ty + 5.4 * sc });
+    }
+  });
 
   // =========================================================================
   // 4. DŘEVĚNÉ OBLOUKOVÉ MOSTY PŘES ŘEKU ROKYTNOU (s pochozí plochou)
@@ -879,7 +1162,7 @@ export function createChateauPark(scene, terrain, collisionWorld = null) {
     group.add(leafGroup);
   }
 
-  // Malá zavřená kovová branka ve zdi u příjezdové cesty (z = 128.4)
+  // Malá zavřená průhledná kovová branka v průchodu zdi u příjezdové cesty (z = 128.4)
   const smallGateX = 189.7;
   const smallGateZ = 128.4;
   const smallGateY = terrain.getSurfaceHeight(smallGateX, smallGateZ);
@@ -888,27 +1171,43 @@ export function createChateauPark(scene, terrain, collisionWorld = null) {
   smallGateGroup.rotation.y = Math.PI / 2;
 
   const sgW = 2.6;
-  const sgH = 2.5;
-  for (const zOff of [-0.36, 0.36]) {
-    const topBar = new THREE.Mesh(new THREE.BoxGeometry(sgW, 0.1, 0.06), blackIronMat);
-    topBar.position.set(0, sgH, zOff);
-    smallGateGroup.add(topBar);
-    const botBar = new THREE.Mesh(new THREE.BoxGeometry(sgW, 0.1, 0.06), blackIronMat);
-    botBar.position.set(0, 0.2, zOff);
-    smallGateGroup.add(botBar);
-    for (const sx of [-sgW * 0.5, sgW * 0.5]) {
-      const sideBar = new THREE.Mesh(new THREE.BoxGeometry(0.09, sgH, 0.08), blackIronMat);
-      sideBar.position.set(sx, sgH * 0.5 + 0.05, zOff);
-      smallGateGroup.add(sideBar);
-    }
-    for (let b = 1; b < 9; b++) {
-      const bx = -sgW * 0.5 + (b / 9) * sgW;
-      const bar = new THREE.Mesh(new THREE.CylinderGeometry(0.028, 0.028, sgH - 0.1, 6), blackIronMat);
-      bar.position.set(bx, sgH * 0.5 + 0.1, zOff);
-      smallGateGroup.add(bar);
-    }
+  const sgH = 2.6;
+  const topBar = new THREE.Mesh(new THREE.BoxGeometry(sgW, 0.1, 0.08), blackIronMat);
+  topBar.position.set(0, sgH, 0);
+  topBar.castShadow = true;
+  smallGateGroup.add(topBar);
+  const midBar = new THREE.Mesh(new THREE.BoxGeometry(sgW, 0.07, 0.07), blackIronMat);
+  midBar.position.set(0, sgH * 0.52, 0);
+  midBar.castShadow = true;
+  smallGateGroup.add(midBar);
+  const botBar = new THREE.Mesh(new THREE.BoxGeometry(sgW, 0.1, 0.08), blackIronMat);
+  botBar.position.set(0, 0.15, 0);
+  botBar.castShadow = true;
+  smallGateGroup.add(botBar);
+  for (const sx of [-sgW * 0.5, sgW * 0.5]) {
+    const sideBar = new THREE.Mesh(new THREE.BoxGeometry(0.1, sgH, 0.1), blackIronMat);
+    sideBar.position.set(sx, sgH * 0.5 + 0.05, 0);
+    sideBar.castShadow = true;
+    smallGateGroup.add(sideBar);
+  }
+  for (let b = 1; b < 9; b++) {
+    const bx = -sgW * 0.5 + (b / 9) * sgW;
+    const bar = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.032, sgH - 0.12, 6), blackIronMat);
+    bar.position.set(bx, sgH * 0.5 + 0.08, 0);
+    bar.castShadow = true;
+    smallGateGroup.add(bar);
   }
   group.add(smallGateGroup);
+
+  if (collisionWorld) {
+    collisionWorld.addBuilding({
+      minX: smallGateX - 0.35,
+      maxX: smallGateX + 0.35,
+      minZ: smallGateZ - sgW * 0.5,
+      maxZ: smallGateZ + sgW * 0.5,
+      roofY: smallGateY + sgH + 1.0
+    });
+  }
 
   // =========================================================================
   // 5. KAMENNÉ SILNIČNÍ MOSTY PŘES ŘEKU ROKYTNOU (s plynulým nájezdem bez schodu)
@@ -1206,5 +1505,5 @@ export function createChateauPark(scene, terrain, collisionWorld = null) {
   }
 
   scene.add(group);
-  return { hedgeCount: hedgeBoxes.length, treeCount: treePositions.length };
+  return { hedgeCount: hedgeBoxes.length, treeCount: treePositions.length, walkMeshes };
 }

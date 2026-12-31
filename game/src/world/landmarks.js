@@ -2694,13 +2694,55 @@ export function createEbottHill(scene, terrain) {
 export function createNamestiMiru(scene, terrain, collisionWorld = null) {
   const group = new THREE.Group();
 
+  const makeCobblestoneTex = () => {
+    const c = document.createElement('canvas');
+    c.width = 256;
+    c.height = 256;
+    const ctx = c.getContext('2d');
+    ctx.fillStyle = '#736d65';
+    ctx.fillRect(0, 0, 256, 256);
+
+    const rows = 8;
+    const cols = 8;
+    const cellW = 256 / cols;
+    const cellH = 256 / rows;
+    const tones = ['#c7c1b6', '#b8b2a6', '#d1cbc0', '#aca69b', '#bfb9ad', '#c2bcb0'];
+
+    for (let r = 0; r < rows; r++) {
+      const offset = (r % 2) * (cellW * 0.5);
+      for (let col = -1; col <= cols; col++) {
+        const x = col * cellW + offset + 2;
+        const y = r * cellH + 2;
+        const w = cellW - 4;
+        const h = cellH - 4;
+        const idx = ((r * 7 + (col + 4) * 13) % tones.length + tones.length) % tones.length;
+        ctx.fillStyle = tones[idx];
+        ctx.beginPath();
+        ctx.roundRect(x, y, w, h, 4);
+        ctx.fill();
+
+        ctx.fillStyle = 'rgba(255,255,255,0.12)';
+        ctx.fillRect(x + 2, y + 1, w - 4, 3);
+        ctx.fillStyle = 'rgba(0,0,0,0.14)';
+        ctx.fillRect(x + 2, y + h - 3, w - 4, 2);
+      }
+    }
+
+    const tex = new THREE.CanvasTexture(c);
+    tex.wrapS = THREE.RepeatWrapping;
+    tex.wrapT = THREE.RepeatWrapping;
+    tex.colorSpace = THREE.SRGBColorSpace;
+    return tex;
+  };
+
   const stonePavingMat = new THREE.MeshStandardMaterial({
-    color: 0xd6d3d1,
-    roughness: 0.92,
+    map: makeCobblestoneTex(),
+    color: 0xffffff,
+    roughness: 0.9,
     side: THREE.DoubleSide,
     polygonOffset: true,
-    polygonOffsetFactor: 1,
-    polygonOffsetUnits: 1
+    polygonOffsetFactor: -1,
+    polygonOffsetUnits: -1
   });
   const graniteMat = new THREE.MeshStandardMaterial({ color: 0x94a3b8, roughness: 0.78 });
   const waterMat = new THREE.MeshStandardMaterial({ color: 0x0ea5e9, roughness: 0.15, metalness: 0.35 });
@@ -2712,58 +2754,48 @@ export function createNamestiMiru(scene, terrain, collisionWorld = null) {
   const crownMat = new THREE.MeshStandardMaterial({ color: 0x2e7d32, roughness: 0.88 });
   const benchMat = new THREE.MeshStandardMaterial({ color: 0x9a3412, roughness: 0.75 });
 
-  // 1. Trojúhelníková dlážděná plocha náměstí Míru (mezi ulicemi nám. Míru)
-  const plazaWgs84 = [
-    [15.89222, 49.09433],
-    [15.89333, 49.09468],
-    [15.89335, 49.09424],
-    [15.89300, 49.09419]
-  ];
-  const rawPlazaPts = plazaWgs84.map(([lon, lat]) => wgs84ToMeters(lon, lat));
-  const plazaPts = [];
-  const edgeSegs = 8;
-  for (let i = 0; i < rawPlazaPts.length; i++) {
-    const a = rawPlazaPts[i];
-    const b = rawPlazaPts[(i + 1) % rawPlazaPts.length];
-    for (let s = 0; s < edgeSegs; s++) {
-      const t = s / edgeSegs;
-      plazaPts.push({ x: a.x + (b.x - a.x) * t, z: a.z + (b.z - a.z) * t });
+  // 1. Dlážděná plocha náměstí Míru z kočičích hlav až k obvodu okolních domů a ulic
+  const p0 = { x: 101.0, z: 10.5 };
+  const p1 = { x: 216.0, z: -38.5 };
+  const p2 = wgs84ToMeters(15.89342, 49.09417);
+  const p3 = wgs84ToMeters(15.89296, 49.09406);
+  const gridN = 24;
+  const plazaPositions = [];
+  const plazaUvs = [];
+  const plazaIndices = [];
+
+  for (let iy = 0; iy <= gridN; iy++) {
+    const v = iy / gridN;
+    for (let ix = 0; ix <= gridN; ix++) {
+      const u = ix / gridN;
+      const vx = (1 - u) * (1 - v) * p0.x + u * (1 - v) * p1.x + u * v * p2.x + (1 - u) * v * p3.x;
+      const vz = (1 - u) * (1 - v) * p0.z + u * (1 - v) * p1.z + u * v * p2.z + (1 - u) * v * p3.z;
+      const vy = terrain.getSurfaceHeight(vx, vz) + 0.14;
+      plazaPositions.push(vx, vy, vz);
+      plazaUvs.push(vx * 0.42, vz * 0.42);
     }
   }
-  const shape = new THREE.Shape();
-  plazaPts.forEach((p, idx) => {
-    if (idx === 0) shape.moveTo(p.x, -p.z);
-    else shape.lineTo(p.x, -p.z);
-  });
-  shape.closePath();
-
-  const plazaGeo = new THREE.ShapeGeometry(shape);
-  plazaGeo.rotateX(-Math.PI / 2);
-  const plazaPos = plazaGeo.attributes.position;
-  for (let i = 0; i < plazaPos.count; i++) {
-    const vx = plazaPos.getX(i);
-    const vz = plazaPos.getZ(i);
-    plazaPos.setY(i, terrain.getSurfaceHeight(vx, vz) + 0.08);
+  for (let iy = 0; iy < gridN; iy++) {
+    for (let ix = 0; ix < gridN; ix++) {
+      const a = iy * (gridN + 1) + ix;
+      const b = a + 1;
+      const c = a + (gridN + 1);
+      const d = c + 1;
+      plazaIndices.push(a, c, b, b, c, d);
+    }
   }
+
+  const plazaGeo = new THREE.BufferGeometry();
+  plazaGeo.setAttribute('position', new THREE.Float32BufferAttribute(plazaPositions, 3));
+  plazaGeo.setAttribute('uv', new THREE.Float32BufferAttribute(plazaUvs, 2));
+  plazaGeo.setIndex(plazaIndices);
   plazaGeo.computeVertexNormals();
   const plazaMesh = new THREE.Mesh(plazaGeo, stonePavingMat);
   plazaMesh.receiveShadow = true;
   plazaMesh.renderOrder = 1;
   group.add(plazaMesh);
 
-  // 1b. Parkoviště na východní straně náměstí Míru (dělené po mřížce podle povrchu terénu)
-  const lotW = 14.5;
-  const lotL = 40.0;
-  const lotCx = 201.5;
-  const lotCz = 7.5;
-  const asphaltMat = new THREE.MeshStandardMaterial({
-    color: 0x475569,
-    roughness: 0.9,
-    side: THREE.DoubleSide,
-    polygonOffset: true,
-    polygonOffsetFactor: -2,
-    polygonOffsetUnits: -2
-  });
+  // 1b. Parkoviště na východní straně náměstí Míru – pouze bílé čáry přímo na kočičích hlavách
   const lineMat = new THREE.MeshBasicMaterial({
     color: 0xf8fafc,
     side: THREE.DoubleSide,
@@ -2771,21 +2803,6 @@ export function createNamestiMiru(scene, terrain, collisionWorld = null) {
     polygonOffsetFactor: -3,
     polygonOffsetUnits: -3
   });
-
-  const lotGeo = new THREE.PlaneGeometry(lotW, lotL, 6, 14);
-  lotGeo.rotateX(-Math.PI / 2);
-  const lotPos = lotGeo.attributes.position;
-  for (let i = 0; i < lotPos.count; i++) {
-    const vx = lotCx + lotPos.getX(i);
-    const vz = lotCz + lotPos.getZ(i);
-    lotPos.setY(i, terrain.getSurfaceHeight(vx, vz) + 0.15);
-  }
-  lotGeo.computeVertexNormals();
-  const lotMesh = new THREE.Mesh(lotGeo, asphaltMat);
-  lotMesh.position.set(lotCx, 0, lotCz);
-  lotMesh.receiveShadow = true;
-  lotMesh.renderOrder = 2;
-  group.add(lotMesh);
 
   // Vodorovné parkovací čáry pro obě řady stání
   for (let z = -11.75; z <= 26.8; z += 5.5) {
@@ -2797,6 +2814,21 @@ export function createNamestiMiru(scene, terrain, collisionWorld = null) {
       line.renderOrder = 3;
       group.add(line);
     }
+  }
+
+  // Podélné vnější bílé čáry ohraničující parkovací zónu přímo na dlažbě
+  for (const bx of [194.8, 208.2]) {
+    const borderGeo = new THREE.PlaneGeometry(0.14, 38.5, 1, 14);
+    borderGeo.rotateX(-Math.PI / 2);
+    const bPos = borderGeo.attributes.position;
+    for (let i = 0; i < bPos.count; i++) {
+      const bz = 7.5 + bPos.getZ(i);
+      bPos.setY(i, terrain.getSurfaceHeight(bx, bz) + 0.17);
+    }
+    const border = new THREE.Mesh(borderGeo, lineMat);
+    border.position.set(bx, 0, 7.5);
+    border.renderOrder = 3;
+    group.add(border);
   }
 
   // 2. Osmihranná kamenná kašna (přesně na místě way/1205163378) se 4 stromy a lavičkami
@@ -2940,6 +2972,7 @@ export function createNamestiMiru(scene, terrain, collisionWorld = null) {
   group.add(colGroup);
 
   scene.add(group);
+  return [plazaMesh];
 }
 
 /**
@@ -3236,8 +3269,8 @@ export function createSportovniAreal(scene, terrain, collisionWorld = null) {
   const group = new THREE.Group();
 
   // Posunuto do volného zeleného prostoru mimo silnici
-  const cx = -351.0;
-  const cz = 8.5;
+  const cx = -356.0;
+  const cz = 9.5;
   const pitchL = 104.97;
   const pitchW = 59.22;
   const ang = 0.625875;
@@ -3313,8 +3346,8 @@ export function createSportovniAreal(scene, terrain, collisionWorld = null) {
     const uVal = i === nP ? 4 : pt.u;
     const inW = toWorld(pt.cx + pt.nx * rIn, pt.cz + pt.nz * rIn);
     const outW = toWorld(pt.cx + pt.nx * rOut, pt.cz + pt.nz * rOut);
-    trackPos.push(inW.x, terrain.getSurfaceHeight(inW.x, inW.z) + 0.08, inW.z);
-    trackPos.push(outW.x, terrain.getSurfaceHeight(outW.x, outW.z) + 0.08, outW.z);
+    trackPos.push(inW.x, terrain.getSurfaceHeight(inW.x, inW.z) + 0.14, inW.z);
+    trackPos.push(outW.x, terrain.getSurfaceHeight(outW.x, outW.z) + 0.14, outW.z);
     trackUv.push(uVal, 0, uVal, 1);
   }
   for (let i = 0; i < nP; i++) {
@@ -3346,17 +3379,26 @@ export function createSportovniAreal(scene, terrain, collisionWorld = null) {
   for (const side of [-1, 1]) {
     const dPos = [];
     const dIdx = [];
-    const cW = toWorld(side * halfL, 0);
-    dPos.push(cW.x, terrain.getSurfaceHeight(cW.x, cW.z) + 0.095, cW.z);
-    for (let i = 0; i <= arcSegs; i++) {
-      const a = side === 1
-        ? -Math.PI / 2 + (i / arcSegs) * Math.PI
-        : Math.PI / 2 + (i / arcSegs) * Math.PI;
-      const pW = toWorld(side * halfL + Math.cos(a) * rIn, Math.sin(a) * rIn);
-      dPos.push(pW.x, terrain.getSurfaceHeight(pW.x, pW.z) + 0.095, pW.z);
+    const radialRings = 6;
+    for (let rIdx = 0; rIdx <= radialRings; rIdx++) {
+      const r = (rIdx / radialRings) * rIn;
+      for (let i = 0; i <= arcSegs; i++) {
+        const a = side === 1
+          ? -Math.PI / 2 + (i / arcSegs) * Math.PI
+          : Math.PI / 2 + (i / arcSegs) * Math.PI;
+        const pW = toWorld(side * halfL + Math.cos(a) * r, Math.sin(a) * r);
+        dPos.push(pW.x, terrain.getSurfaceHeight(pW.x, pW.z) + 0.16, pW.z);
+      }
     }
-    for (let i = 1; i <= arcSegs; i++) {
-      dIdx.push(0, i, i + 1);
+    const ringStride = arcSegs + 1;
+    for (let rIdx = 0; rIdx < radialRings; rIdx++) {
+      for (let i = 0; i < arcSegs; i++) {
+        const a = rIdx * ringStride + i;
+        const b = a + 1;
+        const c = a + ringStride;
+        const d = c + 1;
+        dIdx.push(a, b, c, b, d, c);
+      }
     }
     const dGeo = new THREE.BufferGeometry();
     dGeo.setAttribute('position', new THREE.Float32BufferAttribute(dPos, 3));
@@ -3420,7 +3462,7 @@ export function createSportovniAreal(scene, terrain, collisionWorld = null) {
     const lx = pPos.getX(i);
     const lz = pPos.getZ(i);
     const wPos = toWorld(lx, lz);
-    pPos.setXYZ(i, wPos.x, terrain.getSurfaceHeight(wPos.x, wPos.z) + 0.11, wPos.z);
+    pPos.setXYZ(i, wPos.x, terrain.getSurfaceHeight(wPos.x, wPos.z) + 0.19, wPos.z);
   }
   pitchGeo.computeVertexNormals();
   const pitchMesh = new THREE.Mesh(pitchGeo, pitchMat);
@@ -3436,7 +3478,7 @@ export function createSportovniAreal(scene, terrain, collisionWorld = null) {
     const gh = 2.44;
     const gd = 1.6;
     const gPos = toWorld(side * (halfL - 0.6), 0);
-    const gy = terrain.getSurfaceHeight(gPos.x, gPos.z) + 0.11;
+    const gy = terrain.getSurfaceHeight(gPos.x, gPos.z) + 0.19;
     const goalGroup = new THREE.Group();
     goalGroup.position.set(gPos.x, gy, gPos.z);
     goalGroup.rotation.y = -ang + (side === 1 ? 0 : Math.PI);

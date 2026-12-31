@@ -48,8 +48,8 @@ export class CarEntity {
 
   createRoomsterMesh(colorHex = 0xf8fafc) {
     const group = new THREE.Group();
-    const bodyMat = new THREE.MeshStandardMaterial({ color: colorHex, roughness: 0.25, metalness: 0.18 });
-    const glassMat = new THREE.MeshStandardMaterial({ color: 0x162436, roughness: 0.08, metalness: 0.78 });
+    const bodyMat = new THREE.MeshStandardMaterial({ color: colorHex, roughness: 0.22, metalness: 0.32 });
+    const glassMat = new THREE.MeshStandardMaterial({ color: 0x0f1b2b, roughness: 0.06, metalness: 0.85 });
     const trimMat = new THREE.MeshStandardMaterial({ color: 0x111827, roughness: 0.65 });
     const chromeMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.2, metalness: 0.85 });
     const rimMat = new THREE.MeshStandardMaterial({ color: 0xcbd5e1, roughness: 0.3, metalness: 0.75 });
@@ -90,11 +90,28 @@ export class CarEntity {
     this.tailMat = tailMat;
     group.add(bodyMesh);
 
-    // Zaoblené čelní sklo a boční okna (vysazená před povrch karoserie, aby nezanikala)
-    const windshield = new THREE.Mesh(new THREE.BoxGeometry(1.38, 0.56, 0.08), glassMat);
-    windshield.position.set(0, 1.29, -0.90);
-    windshield.rotation.x = 0.66;
-    group.add(windshield);
+    const addCurvedWindshield = (x0, y0, cx, cy, x1, y1, width) => {
+      const ws = new THREE.Shape();
+      ws.moveTo(x0, y0);
+      ws.quadraticCurveTo(cx, cy, x1, y1);
+      ws.lineTo(x1 + 0.04, y1 - 0.05);
+      ws.quadraticCurveTo(cx + 0.05, cy - 0.05, x0 + 0.05, y0 - 0.04);
+      ws.closePath();
+      const wGeo = new THREE.ExtrudeGeometry(ws, { depth: width, bevelEnabled: false, curveSegments: 12 });
+      wGeo.translate(0, 0, -width / 2);
+      wGeo.rotateY(-Math.PI / 2);
+      group.add(new THREE.Mesh(wGeo, glassMat));
+    };
+
+    // Čelní sklo přesně kopírující křivku A-sloupku karoserie
+    addCurvedWindshield(-1.16, 1.07, -0.94, 1.46, -0.53, 1.605, 1.38);
+
+    for (const wx of [-0.28, 0.22]) {
+      const wiper = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.02, 0.03), trimMat);
+      wiper.position.set(wx, 1.14, -1.11);
+      wiper.rotation.z = 0.08;
+      group.add(wiper);
+    }
 
     for (const side of [-0.85, 0.85]) {
       const sign = Math.sign(side);
@@ -120,12 +137,23 @@ export class CarEntity {
       const rWin = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.42, 1.32), glassMat);
       rWin.position.set(side + sign * 0.015, 1.26, 0.98);
       group.add(rWin);
+
+      // Kliky dveří
+      for (const hz of [0.15, 0.92]) {
+        const handle = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.035, 0.14), trimMat);
+        handle.position.set(side + sign * 0.03, 0.86, hz);
+        group.add(handle);
+      }
     }
 
     const rearGlass = new THREE.Mesh(new THREE.BoxGeometry(1.28, 0.44, 0.08), glassMat);
-    rearGlass.position.set(0, 1.30, 2.02);
-    rearGlass.rotation.x = -0.18;
+    rearGlass.position.set(0, 1.28, 2.04);
+    rearGlass.rotation.x = -0.22;
     group.add(rearGlass);
+
+    const rearPlate = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.13, 0.05), plateMat);
+    rearPlate.position.set(0, 0.62, 2.13);
+    group.add(rearPlate);
 
     // Maska chladiče Škoda s chromovaným rámečkem + SPZ
     const grilleFrame = new THREE.Mesh(new THREE.CapsuleGeometry(0.14, 0.48, 4, 10), chromeMat);
@@ -210,8 +238,8 @@ export class CarEntity {
   createCarMesh(colorHex = 0xf8fafc) {
     const group = new THREE.Group();
 
-    const bodyMat = new THREE.MeshStandardMaterial({ color: colorHex, roughness: 0.26, metalness: 0.18 });
-    const glassMat = new THREE.MeshStandardMaterial({ color: 0x162436, roughness: 0.08, metalness: 0.78 });
+    const bodyMat = new THREE.MeshStandardMaterial({ color: colorHex, roughness: 0.22, metalness: 0.32 });
+    const glassMat = new THREE.MeshStandardMaterial({ color: 0x0f1b2b, roughness: 0.06, metalness: 0.85 });
     const trimMat = new THREE.MeshStandardMaterial({ color: 0x111827, roughness: 0.7 });
     const rimMat = new THREE.MeshStandardMaterial({ color: 0xcbd5e1, roughness: 0.3, metalness: 0.75 });
     const wheelMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.85 });
@@ -262,11 +290,28 @@ export class CarEntity {
     this.tailMat = tailMat;
     group.add(bodyMesh);
 
-    // Skloněné čelní sklo (vysazené před povrch karoserie)
-    const windshield = new THREE.Mesh(new THREE.BoxGeometry(1.34, 0.54, 0.08), glassMat);
-    windshield.position.set(0, 1.22, -0.78);
-    windshield.rotation.x = 0.62;
-    group.add(windshield);
+    const addCurvedWindshield = (x0, y0, cx, cy, x1, y1, width) => {
+      const ws = new THREE.Shape();
+      ws.moveTo(x0, y0);
+      ws.quadraticCurveTo(cx, cy, x1, y1);
+      ws.lineTo(x1 + 0.04, y1 - 0.05);
+      ws.quadraticCurveTo(cx + 0.05, cy - 0.05, x0 + 0.05, y0 - 0.04);
+      ws.closePath();
+      const wGeo = new THREE.ExtrudeGeometry(ws, { depth: width, bevelEnabled: false, curveSegments: 12 });
+      wGeo.translate(0, 0, -width / 2);
+      wGeo.rotateY(-Math.PI / 2);
+      group.add(new THREE.Mesh(wGeo, glassMat));
+    };
+
+    // Čelní sklo přesně kopírující křivku A-sloupku karoserie
+    addCurvedWindshield(-1.02, 1.01, -0.80, 1.40, -0.37, 1.505, 1.34);
+
+    for (const wx of [-0.26, 0.20]) {
+      const wiper = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.02, 0.03), trimMat);
+      wiper.position.set(wx, 1.07, -0.97);
+      wiper.rotation.z = 0.08;
+      group.add(wiper);
+    }
 
     // Boční okna + černé rámy + zrcátka
     for (const side of [-0.84, 0.84]) {
@@ -287,12 +332,16 @@ export class CarEntity {
       const rearWin = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.34, 0.64), glassMat);
       rearWin.position.set(side + sign * 0.015, 1.18, 0.82);
       group.add(rearWin);
+
+      const handle = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.035, 0.13), trimMat);
+      handle.position.set(side + sign * 0.03, 0.84, 0.28);
+      group.add(handle);
     }
 
-    // Skleněné víko kufru + zadní světla
+    // Skleněné víko kufru + zadní světla + SPZ
     const rearGlass = new THREE.Mesh(new THREE.BoxGeometry(1.28, 0.44, 0.08), glassMat);
-    rearGlass.position.set(0, 1.16, 1.65);
-    rearGlass.rotation.x = -0.22;
+    rearGlass.position.set(0, 1.15, 1.67);
+    rearGlass.rotation.x = -0.24;
     group.add(rearGlass);
 
     for (const side of [-0.66, 0.66]) {
