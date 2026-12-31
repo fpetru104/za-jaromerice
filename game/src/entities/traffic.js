@@ -19,10 +19,14 @@ export class TrafficSystem {
   constructor(scene, terrain, collisionWorld, roadPaths, cars = null, count = 96, busRoute = null, findRoadPath = null) {
     this.scene = scene;
     this.terrain = terrain;
+    this.collisionWorld = collisionWorld;
+    this.cars = cars;
     this.roadPaths = roadPaths || [];
     this.findRoadPath = findRoadPath;
     this.agents = [];
     this.buses = [];
+    this.stationBuses = [];
+    this.activeShuttle = null;
 
     if (this.roadPaths.length > 0) {
       // Předpočet napojení křižovatek mezi ulicemi (graf všech uzlů v okruhu 4.0 m)
@@ -107,22 +111,99 @@ export class TrafficSystem {
       destLabel: '',
       onArrive: null
     };
+    this.stationBuses.push(this.shuttleBus);
+  }
+
+  spawnVillageBuses(villages) {
+    if (!villages?.length) return;
+    for (const v of villages) {
+      let bx = v.x;
+      let bz = v.z;
+      let bHeading = Math.atan2(v.x, v.z);
+
+      if (this.findRoadPath) {
+        const route = this.findRoadPath(0, 0, v.x, v.z);
+        if (route && route.length >= 2) {
+          // Najdeme bod na silnici na okraji obce (~75 m před koncem trasy u obce)
+          const last = route[route.length - 1];
+          let chosenIdx = Math.max(0, route.length - 2);
+          for (let i = route.length - 1; i >= 1; i--) {
+            if (Math.hypot(route[i].x - last.x, route[i].z - last.z) >= 65) {
+              chosenIdx = i;
+              break;
+            }
+          }
+          const p0 = route[chosenIdx];
+          const p1 = route[Math.min(route.length - 1, chosenIdx + 1)];
+          const dx = p1.x - p0.x;
+          const dz = p1.z - p0.z;
+          const len = Math.hypot(dx, dz) || 1;
+          const ux = dx / len;
+          const uz = dz / len;
+          // Mírně na krajnici vpravo na příjezdu do obce
+          bx = p0.x - uz * 1.8;
+          bz = p0.z + ux * 1.8;
+          bHeading = Math.atan2(-ux, -uz);
+        }
+      }
+
+      const entity = new CarEntity(this.scene, this.terrain, this.collisionWorld, {
+        model: 'bus',
+        color: 0x0284c7,
+        x: bx,
+        z: bz,
+        heading: bHeading
+      });
+      if (this.cars) this.cars.push(entity);
+
+      this.stationBuses.push({
+        entity,
+        mesh: entity.mesh,
+        wheels: entity.wheels,
+        position: entity.position,
+        heading: bHeading,
+        speed: 0,
+        riding: false,
+        tripTime: 0,
+        tripDuration: 7.0,
+        startPos: new THREE.Vector3(bx, entity.position.y, bz),
+        endPos: new THREE.Vector3(bx, entity.position.y, bz),
+        destLabel: '',
+        onArrive: null
+      });
+    }
+  }
+
+  getNearestStationBus(pos) {
+    if (this.isShuttleRiding()) return null;
+    let best = null;
+    let bestDist = 7.0;
+    for (const sb of this.stationBuses) {
+      if (sb.riding || sb.entity.exploded || sb.entity.occupied) continue;
+      const d = Math.hypot(pos.x - sb.position.x, pos.z - sb.position.z);
+      if (d < bestDist) {
+        bestDist = d;
+        best = sb;
+      }
+    }
+    return best;
   }
 
   isNearShuttleBus(pos) {
-    if (!this.shuttleBus || this.shuttleBus.riding || this.shuttleBus.entity.exploded || this.shuttleBus.entity.occupied) {
-      return false;
-    }
-    return Math.hypot(pos.x - this.shuttleBus.position.x, pos.z - this.shuttleBus.position.z) < 7.0;
+    return Boolean(this.getNearestStationBus(pos));
   }
 
   isShuttleRiding() {
-    return Boolean(this.shuttleBus?.riding);
+    return Boolean(this.activeShuttle?.riding);
   }
 
-  estimateShuttleDistance(destX, destZ) {
-    if (!this.shuttleBus) return 0;
-    const sb = this.shuttleBus;
+  getRidingBus() {
+    return this.activeShuttle?.riding ? this.activeShuttle : null;
+  }
+
+  estimateShuttleDistance(destX, destZ, busObj = null) {
+    const sb = busObj || this.shuttleBus;
+    if (!sb) return 0;
     const route = this.findRoadPath ? this.findRoadPath(sb.position.x, sb.position.z, destX, destZ) : [];
     if (!route || route.length < 2) {
       return Math.hypot(destX - sb.position.x, destZ - sb.position.z);
@@ -134,11 +215,12 @@ export class TrafficSystem {
     return total;
   }
 
-  startShuttleTrip(destX, destZ, destLabel, onArrive) {
-    if (!this.shuttleBus || this.shuttleBus.riding) return;
-    const sb = this.shuttleBus;
+  startShuttleTrip(destX, destZ, destLabel, onArrive, busObj = null) {
+    const sb = busObj || this.shuttleBus;
+    if (!sb || this.isShuttleRiding()) return;
     sb.riding = true;
     sb.tripTime = 0;
+    this.activeShuttle = sb;
 
     let route = this.findRoadPath ? this.findRoadPath(sb.position.x, sb.position.z, destX, destZ) : [];
     if (!route || route.length < 2) {
@@ -464,8 +546,8 @@ export class TrafficSystem {
     }
 
     // Aktualizace linkového autobusu v timelapsu po skutečné silniční síti
-    if (this.shuttleBus?.riding && this.shuttleBus.routePts?.length >= 2) {
-      const sb = this.shuttleBus;
+    if (this.activeShuttle?.riding && this.activeShuttle.routePts?.length >= 2) {
+      const sb = this.activeShuttle;
       sb.tripTime += dt;
       const rawT = Math.min(1, sb.tripTime / sb.tripDuration);
       const smoothT = rawT * rawT * (3 - 2 * rawT);
@@ -512,6 +594,8 @@ export class TrafficSystem {
       if (rawT >= 1) {
         sb.riding = false;
         sb.speed = 0;
+        sb.entity.trafficSpeed = 0;
+        this.activeShuttle = null;
         const cb = sb.onArrive;
         sb.onArrive = null;
         if (cb) cb(sb.position, sb.heading);

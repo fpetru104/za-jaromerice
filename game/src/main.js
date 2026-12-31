@@ -233,8 +233,9 @@ function closeBusMenu() {
   busMenuEl.style.display = 'none';
 }
 
-function openBusMenu() {
+function openBusMenu(busObj = null) {
   if (!trafficSystem || trafficSystem.isShuttleRiding() || activeCar) return;
+  const targetBus = busObj || trafficSystem.getNearestStationBus(player.position) || trafficSystem.shuttleBus;
   document.exitPointerLock?.();
   busMenuOpen = true;
 
@@ -282,21 +283,21 @@ function openBusMenu() {
     player.flying = false;
     busCamYawOffset = 0;
     busCamPitch = 0.72;
-    busCamYaw = trafficSystem.shuttleBus?.heading ?? 0;
+    busCamYaw = targetBus?.heading ?? 0;
     cameraDist = Math.max(cameraDist, 14);
     trafficSystem.startShuttleTrip(destX, destZ, label, (busPos) => {
       player.position.set(busPos.x + 2.8, busPos.y, busPos.z);
       player.snapToTerrain();
       player.setActive(true);
       modeBadgeEl.textContent = 'Chůze';
-    });
+    }, targetBus);
   };
 
   for (const v of villages) {
     const loc = LANDMARK_LOCATIONS[v.key];
     if (!loc) continue;
     const { x, z } = wgs84ToMeters(loc.lon, loc.lat);
-    const distKm = trafficSystem.estimateShuttleDistance(x, z) / 1000;
+    const distKm = trafficSystem.estimateShuttleDistance(x, z, targetBus) / 1000;
     const fare = Math.max(1, Math.round(distKm * 3));
     const btn = document.createElement('button');
     btn.type = 'button';
@@ -308,7 +309,7 @@ function openBusMenu() {
   }
   card.appendChild(grid);
 
-  const backDistKm = trafficSystem.estimateShuttleDistance(-72.5, -238.5) / 1000;
+  const backDistKm = trafficSystem.estimateShuttleDistance(-72.5, -238.5, targetBus) / 1000;
   const backFare = backDistKm < 0.05 ? 0 : Math.max(1, Math.round(backDistKm * 3));
   const backBtn = document.createElement('button');
   backBtn.type = 'button';
@@ -336,21 +337,25 @@ function openBusMenu() {
 
 const mapView = { cx: 40, cz: 30, scale: 0.42 }; // px per meter
 
-const teleportToWorld = (x, z) => {
-  if (inChurchInterior) exitChurchInterior();
+const isInsideJaromerice = (x, z) => x >= -750 && x <= 950 && z >= -650 && z <= 750;
+
+const startMapRoadTrip = (destX, destZ, speedRate = 320, onDone = null) => {
   const isCar = Boolean(activeCar);
   const startPos = isCar ? activeCar.position : player.position;
-  let route = mapStats?.findRoadPath ? mapStats.findRoadPath(startPos.x, startPos.z, x, z) : [];
+  let route = mapStats?.findRoadPath ? mapStats.findRoadPath(startPos.x, startPos.z, destX, destZ) : [];
   if (!route || route.length === 0) {
     route = [{ x: startPos.x, z: startPos.z }];
   } else if (Math.hypot(route[0].x - startPos.x, route[0].z - startPos.z) > 2.0) {
     route.unshift({ x: startPos.x, z: startPos.z });
   }
   const last = route[route.length - 1];
-  if (Math.hypot(last.x - x, last.z - z) > 2.5) {
-    route.push({ x, z });
+  if (Math.hypot(last.x - destX, last.z - destZ) > 2.5) {
+    route.push({ x: destX, z: destZ });
   }
-  if (route.length < 2) return;
+  if (route.length < 2) {
+    if (onDone) onDone();
+    return;
+  }
 
   const cumDist = [0];
   let totalDist = 0;
@@ -360,12 +365,13 @@ const teleportToWorld = (x, z) => {
   }
   if (totalDist < 3) {
     if (isCar) {
-      activeCar.position.set(x, 0, z);
+      activeCar.position.set(destX, 0, destZ);
       activeCar.snapToTerrain();
     } else {
-      player.position.set(x, 0, z);
+      player.position.set(destX, 0, destZ);
       player.snapToTerrain();
     }
+    if (onDone) onDone();
     return;
   }
 
@@ -384,11 +390,158 @@ const teleportToWorld = (x, z) => {
     cumDist,
     totalDist,
     time: 0,
-    duration: Math.max(2.2, Math.min(9.0, totalDist / 320)),
+    duration: Math.max(1.4, Math.min(9.0, totalDist / speedRate)),
     isCar,
     heading: initHeading,
-    speed: 0
+    speed: 0,
+    onDone
   };
+};
+
+const launchBusFromStation = (destX, destZ, destLabel) => {
+  if (!trafficSystem?.shuttleBus || trafficSystem.isShuttleRiding()) return;
+  if (trafficSystem.shuttleBus.entity?.exploded) {
+    weaponSystem.showToast('Autobus byl zničen! Nelze odjet.', 3.5);
+    return;
+  }
+
+  const waitX = -72.5;
+  const waitZ = -238.5;
+  const sb = trafficSystem.shuttleBus;
+  const waitY = terrain.getSurfaceHeight(waitX, waitZ) + 0.24;
+  sb.position.set(waitX, waitY, waitZ);
+  sb.mesh.position.copy(sb.position);
+
+  const distKm = trafficSystem.estimateShuttleDistance(destX, destZ, sb) / 1000;
+  const fare = Math.max(1, Math.round(distKm * 3));
+  if (weaponSystem.money < fare) {
+    weaponSystem.showToast(`Nemáš dost peněz na jízdenku autobusem (${fare} Kč)! Zajdi k bankomatu.`, 4.5);
+    return;
+  }
+
+  if (activeCar) {
+    activeCar.occupied = false;
+    activeCar = null;
+  }
+  weaponSystem.money -= fare;
+  weaponSystem.updateWeaponVisibility();
+  weaponSystem.showToast(`Odjezd autobusem · Jízdenka ${destLabel}: -${fare} Kč`, 4.0);
+
+  player.setActive(false);
+  player.flying = false;
+  busCamYawOffset = 0;
+  busCamPitch = 0.72;
+  busCamYaw = sb.heading ?? 0;
+  trafficSystem.startShuttleTrip(destX, destZ, destLabel, (busPos) => {
+    player.position.set(busPos.x + 2.8, busPos.y, busPos.z);
+    player.snapToTerrain();
+    player.setActive(true);
+    modeBadgeEl.textContent = 'Chůze';
+  }, sb);
+};
+
+const teleportToWorld = (x, z, destLabel = 'Mimo Jaroměřice') => {
+  if (inChurchInterior) exitChurchInterior();
+  const isCar = Boolean(activeCar);
+  const startPos = isCar ? activeCar.position : player.position;
+  const playerInCity = isInsideJaromerice(startPos.x, startPos.z);
+  const destInCity = isInsideJaromerice(x, z);
+
+  // Z obcí mimo Jaroměřice není teleport přes mapu povolen – pouze rychlý transport autobusem
+  if (!playerInCity) {
+    weaponSystem.showToast('Z obcí je možný pouze rychlý transport autobusem! Nastup do autobusu [E].', 4.5);
+    return;
+  }
+
+  // Z Jaroměřic při kliknutí mimo Jaroměřice se postava přesune k autobusovému nádraží k autobusu (nastoupení je na hráči)
+  if (!destInCity) {
+    const waitX = -70.0;
+    const waitZ = -236.0;
+    if (Math.hypot(startPos.x - waitX, startPos.z - waitZ) < 12) {
+      weaponSystem.showToast('Jsi u autobusu na nádraží. Můžeš nastoupit [E] a vybrat obec.', 4.0);
+    } else {
+      weaponSystem.showToast('Přesun k autobusu na autobusové nádraží…', 3.0);
+      startMapRoadTrip(waitX, waitZ, 380, () => {
+        weaponSystem.showToast('Jsi u autobusu na nádraží. Můžeš nastoupit [E] a vybrat obec.', 4.0);
+      });
+    }
+    return;
+  }
+
+  startMapRoadTrip(x, z, 320, null);
+};
+
+const launchBusFromStation = (destX, destZ, destLabel) => {
+  if (!trafficSystem?.shuttleBus || trafficSystem.isShuttleRiding()) return;
+  if (trafficSystem.shuttleBus.entity?.exploded) {
+    weaponSystem.showToast('Autobus byl zničen! Nelze odjet.', 3.5);
+    return;
+  }
+
+  const waitX = -72.5;
+  const waitZ = -238.5;
+  const sb = trafficSystem.shuttleBus;
+  const waitY = terrain.getSurfaceHeight(waitX, waitZ) + 0.24;
+  sb.position.set(waitX, waitY, waitZ);
+  sb.mesh.position.copy(sb.position);
+
+  const distKm = trafficSystem.estimateShuttleDistance(destX, destZ, sb) / 1000;
+  const fare = Math.max(1, Math.round(distKm * 3));
+  if (weaponSystem.money < fare) {
+    weaponSystem.showToast(`Nemáš dost peněz na jízdenku autobusem (${fare} Kč)! Zajdi k bankomatu.`, 4.5);
+    return;
+  }
+
+  if (activeCar) {
+    activeCar.occupied = false;
+    activeCar = null;
+  }
+  weaponSystem.money -= fare;
+  weaponSystem.updateWeaponVisibility();
+  weaponSystem.showToast(`Odjezd autobusem · Jízdenka ${destLabel}: -${fare} Kč`, 4.0);
+
+  player.setActive(false);
+  player.flying = false;
+  busCamYawOffset = 0;
+  busCamPitch = 0.72;
+  busCamYaw = sb.heading ?? 0;
+  trafficSystem.startShuttleTrip(destX, destZ, destLabel, (busPos) => {
+    player.position.set(busPos.x + 2.8, busPos.y, busPos.z);
+    player.snapToTerrain();
+    player.setActive(true);
+    modeBadgeEl.textContent = 'Chůze';
+  }, sb);
+};
+
+const teleportToWorld = (x, z, destLabel = 'Mimo Jaroměřice') => {
+  if (inChurchInterior) exitChurchInterior();
+  const isCar = Boolean(activeCar);
+  const startPos = isCar ? activeCar.position : player.position;
+  const playerInCity = isInsideJaromerice(startPos.x, startPos.z);
+  const destInCity = isInsideJaromerice(x, z);
+
+  // Z obcí mimo Jaroměřice není teleport přes mapu povolen – pouze rychlý transport autobusem
+  if (!playerInCity) {
+    weaponSystem.showToast('Z obcí je možný pouze rychlý transport autobusem! Nastup do autobusu [E].', 4.5);
+    return;
+  }
+
+  // Z Jaroměřic při kliknutí mimo Jaroměřice se postava přesune k autobusovému nádraží k autobusu (nastoupení je na hráči)
+  if (!destInCity) {
+    const waitX = -70.0;
+    const waitZ = -236.0;
+    if (Math.hypot(startPos.x - waitX, startPos.z - waitZ) < 12) {
+      weaponSystem.showToast('Jsi u autobusu na nádraží. Můžeš nastoupit [E] a vybrat obec.', 4.0);
+    } else {
+      weaponSystem.showToast('Přesun k autobusu na autobusové nádraží…', 3.0);
+      startMapRoadTrip(waitX, waitZ, 380, () => {
+        weaponSystem.showToast('Jsi u autobusu na nádraží. Můžeš nastoupit [E] a vybrat obec.', 4.0);
+      });
+    }
+    return;
+  }
+
+  startMapRoadTrip(x, z, 320, null);
 };
 
 const getMapPins = () => {
@@ -593,7 +746,7 @@ mapCanvasEl?.addEventListener('pointerup', (e) => {
   }
   if (bestPin) {
     const zOff = bestPin.key === 'auto' ? 2.5 : 18;
-    teleportToWorld(bestPin.x, bestPin.z + zOff);
+    teleportToWorld(bestPin.x, bestPin.z + zOff, bestPin.label);
     toggleMapModal(false);
     return;
   }
@@ -601,7 +754,7 @@ mapCanvasEl?.addEventListener('pointerup', (e) => {
   // Jinak teleport na libovolné kliknuté místo na mapě
   const wx = mapView.cx + (sx - w * 0.5) / mapView.scale;
   const wz = mapView.cz + (sy - h * 0.5) / mapView.scale;
-  teleportToWorld(wx, wz);
+  teleportToWorld(wx, wz, 'Mimo Jaroměřice');
   toggleMapModal(false);
 });
 mapCanvasEl?.addEventListener('wheel', (e) => {
@@ -981,6 +1134,15 @@ async function init() {
     player.setGroundMeshes(stats.roadMeshes);
     setLoadingProgress(75, 'Stavím park, náměstí, dopravu a linkové autobusy…');
     trafficSystem = new TrafficSystem(scene, terrain, collisionWorld, stats.roadPaths, cars, 96, stats.busRoute, stats.findRoadPath);
+    const villageCoords = ['blatnice', 'bohusice', 'bonov', 'lesunky', 'lukov', 'ohrazenice', 'popovice', 'prilozany', 'pristpo', 'ratiborice', 'vacenovice']
+      .map((k) => {
+        const loc = LANDMARK_LOCATIONS[k];
+        if (!loc) return null;
+        const m = wgs84ToMeters(loc.lon, loc.lat);
+        return { key: k, label: loc.label, x: m.x, z: m.z };
+      })
+      .filter(Boolean);
+    trafficSystem.spawnVillageBuses(villageCoords);
     const parkStats = createChateauPark(scene, terrain, collisionWorld);
     const namestiMeshes = createNamestiMiru(scene, terrain, collisionWorld);
     const busParking = createBusStationParking(scene, terrain);
@@ -1093,9 +1255,11 @@ function animate() {
 
     if (rawT >= 1) {
       const wasCar = mapTrip.isCar;
+      const doneCb = mapTrip.onDone;
       mapTrip = null;
       if (wasCar && activeCar) activeCar.snapToTerrain();
       else player.snapToTerrain();
+      if (doneCb) doneCb();
     }
   } else {
     playerSpeed = player.update(dt, keys, cameraYaw);
@@ -1122,15 +1286,16 @@ function animate() {
     if (c === activeCar) activeCarSpeed = s;
   }
 
-  const isRidingBus = Boolean(trafficSystem?.isShuttleRiding());
+  const ridingBus = trafficSystem?.getRidingBus();
+  const isRidingBus = Boolean(ridingBus);
   const isMapTrip = Boolean(mapTrip);
-  const activePos = isRidingBus
-    ? trafficSystem.shuttleBus.position
+  const activePos = ridingBus
+    ? ridingBus.position
     : activeCar
       ? activeCar.position
       : player.position;
-  const activeSpeed = isRidingBus
-    ? trafficSystem.shuttleBus.speed
+  const activeSpeed = ridingBus
+    ? ridingBus.speed
     : activeCar
       ? activeCarSpeed
       : playerSpeed;
@@ -1146,7 +1311,7 @@ function animate() {
   const hasPistolOut = !activeCar && !isRidingBus && !isMapTrip && !inChurchInterior && weaponSystem.currentWeapon !== 'none';
   const targetY = activePos.y + ((isRidingBus || isMapTrip) ? 1.5 : activeCar?.modelType === 'bus' ? 2.2 : activeCar ? 1.6 : hasPistolOut ? 2.28 : 1.7);
   if (isRidingBus || isMapTrip) {
-    const targetBusYaw = (isRidingBus ? trafficSystem.shuttleBus.heading : mapTrip.heading) + busCamYawOffset;
+    const targetBusYaw = (ridingBus ? ridingBus.heading : mapTrip.heading) + busCamYawOffset;
     let diff = targetBusYaw - busCamYaw;
     while (diff > Math.PI) diff -= Math.PI * 2;
     while (diff < -Math.PI) diff += Math.PI * 2;
@@ -1218,8 +1383,8 @@ function animate() {
     interiorBtnEl?.classList.remove('hidden');
     if (interiorBtnEl) interiorBtnEl.textContent = 'Odejít z kostela [E]';
     busPromptEl.style.display = 'none';
-  } else if (isRidingBus) {
-    modeBadgeEl.textContent = `Autobus → ${trafficSystem.shuttleBus.destLabel}`;
+  } else if (ridingBus) {
+    modeBadgeEl.textContent = `Autobus → ${ridingBus.destLabel}`;
     busPromptEl.style.display = 'none';
     interiorBtnEl?.classList.add('hidden');
   } else {
