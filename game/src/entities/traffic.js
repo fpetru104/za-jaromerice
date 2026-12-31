@@ -103,6 +103,10 @@ export class TrafficSystem {
       wheels: shuttleEntity.wheels,
       position: shuttleEntity.position,
       heading: waitHeading,
+      homeX: waitX,
+      homeZ: waitZ,
+      homeHeading: waitHeading,
+      respawnTimer: 0,
       speed: 0,
       riding: false,
       tripTime: 0,
@@ -163,6 +167,10 @@ export class TrafficSystem {
         wheels: entity.wheels,
         position: entity.position,
         heading: bHeading,
+        homeX: bx,
+        homeZ: bz,
+        homeHeading: bHeading,
+        respawnTimer: 0,
         speed: 0,
         riding: false,
         tripTime: 0,
@@ -398,6 +406,26 @@ export class TrafficSystem {
   }
 
   update(dt) {
+    for (const sb of this.stationBuses) {
+      if (sb.entity?.exploded && !sb.riding && !sb.entity.occupied) {
+        sb.respawnTimer = (sb.respawnTimer ?? 0) + dt;
+        if (sb.respawnTimer >= 60) {
+          sb.entity.repair();
+          sb.entity.position.set(sb.homeX, 0, sb.homeZ);
+          sb.entity.heading = sb.homeHeading;
+          sb.entity.speed = 0;
+          sb.entity.impactVx = 0;
+          sb.entity.impactVz = 0;
+          sb.entity.angularVel = 0;
+          sb.entity.snapToTerrain();
+          sb.heading = sb.homeHeading;
+          sb.respawnTimer = 0;
+        }
+      } else {
+        sb.respawnTimer = 0;
+      }
+    }
+
     for (const a of this.agents) {
       if (a.entity.occupied || a.entity.takenByPlayer || a.entity.exploded) continue;
       if (a.entity.stunTimer > 0) continue;

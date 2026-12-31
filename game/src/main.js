@@ -11,6 +11,7 @@ import { CarEntity, resolveCarCollisions } from './entities/car.js';
 import { TrafficSystem } from './entities/traffic.js';
 import { WeaponSystem } from './entities/weapons.js';
 import { AutobazarKudlacek } from './world/autobazar.js';
+import { TaxiSystem } from './entities/taxi.js';
 
 const appEl = document.getElementById('app');
 const statusEl = document.getElementById('status-text');
@@ -150,6 +151,16 @@ parkingSlots.forEach((slot, idx) => {
 let activeCar = null;
 const weaponSystem = new WeaponSystem(scene, terrain, player, cars, collisionWorld);
 const autobazar = new AutobazarKudlacek(scene, terrain, collisionWorld, cars, weaponSystem, player);
+const taxiSystem = new TaxiSystem(scene, terrain, collisionWorld, cars, weaponSystem, player);
+
+const taxiPromptEl = document.createElement('button');
+taxiPromptEl.type = 'button';
+taxiPromptEl.style.cssText =
+  'position:fixed;left:50%;bottom:236px;transform:translateX(-50%);z-index:45;display:none;padding:10px 18px;border-radius:12px;background:rgba(15,23,42,0.92);color:#fde047;border:1px solid rgba(250,204,21,0.55);font:600 14px/1.2 system-ui,sans-serif;cursor:pointer;';
+document.body.appendChild(taxiPromptEl);
+taxiPromptEl.addEventListener('click', () => {
+  if (!activeCar && taxiSystem.isNearTaxi(player.position)) toggleVehicle();
+});
 
 const autobazarPromptEl = document.createElement('button');
 autobazarPromptEl.type = 'button';
@@ -495,6 +506,7 @@ const getMapPins = () => {
   pins.push({ key: 'strelnice', label: 'Střelnice (Obchod)', x: 332.8, z: 228.8, cat: 'landmark' });
   pins.push({ key: 'auto', label: 'Auto', x: car.position.x, z: car.position.z, cat: 'landmark' });
   pins.push({ key: 'autobazar', label: 'Autobazar Kudláček', x: -92.0, z: 502.0, cat: 'landmark' });
+  pins.push({ key: 'taxi', label: 'Taxi stanoviště', x: -51.5, z: -216.8, cat: 'landmark' });
   return pins;
 };
 
@@ -737,6 +749,7 @@ window.addEventListener('keydown', (e) => {
     player.snapToTerrain();
     cars.forEach((c) => c.snapToTerrain());
     autobazar.refreshPositions();
+    taxiSystem.refreshPositions();
   }
   if (e.code === 'KeyO' && mapStats?.toggleOrtofotoRoofs) {
     mapStats.toggleOrtofotoRoofs();
@@ -1095,6 +1108,7 @@ async function init() {
       })
       .filter(Boolean);
     trafficSystem.spawnVillageBuses(villageCoords);
+    taxiSystem.setRoadFinder(stats.findRoadPath);
     const parkStats = createChateauPark(scene, terrain, collisionWorld);
     const namestiMeshes = createNamestiMiru(scene, terrain, collisionWorld);
     const busParking = createBusStationParking(scene, terrain);
@@ -1134,6 +1148,7 @@ async function init() {
     player.snapToTerrain();
     weaponSystem.refreshPositions();
     autobazar.refreshPositions();
+    taxiSystem.refreshPositions();
     cars.forEach((c) => c.snapToTerrain());
     setLoadingProgress(100, 'Svět připraven!');
     setTimeout(hideLoadingScreen, 250);
@@ -1229,6 +1244,15 @@ function animate() {
   if (trafficSystem && !inChurchInterior) trafficSystem.update(dt);
   if (!inChurchInterior) resolveCarCollisions(cars);
   weaponSystem.update(dt, cameraYaw, camera);
+  autobazar.update(dt);
+  taxiSystem.update(dt, activeCar, (rx, rz) => {
+    activeCar = null;
+    player.position.set(rx, 0, rz);
+    player.snapToTerrain();
+    player.setActive(true);
+    modeBadgeEl.textContent = 'Chůze';
+    modeBadgeEl.classList.remove('driving');
+  });
   let activeCarSpeed = 0;
   for (const c of cars) {
     if (mapTrip && mapTrip.isCar && c === activeCar) {
@@ -1366,6 +1390,14 @@ function animate() {
       autobazarPromptEl.style.display = 'block';
     } else {
       autobazarPromptEl.style.display = 'none';
+    }
+
+    const nearTaxi = !activeCar && !autobazar.menuOpen && !weaponSystem.menuOpen && taxiSystem.isNearTaxi(player.position);
+    if (nearTaxi) {
+      taxiPromptEl.textContent = taxiSystem.getPromptText();
+      taxiPromptEl.style.display = 'block';
+    } else {
+      taxiPromptEl.style.display = 'none';
     }
 
     const nearKostel =

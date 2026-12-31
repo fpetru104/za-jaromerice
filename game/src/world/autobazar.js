@@ -338,7 +338,28 @@ export class AutobazarKudlacek {
         displayName: `${spec.name} (${spec.colorName})`
       });
       this.cars.push(car);
-      this.entries.push({ spec, car });
+      this.entries.push({ spec, car, respawnTimer: 0 });
+    }
+  }
+
+  update(dt) {
+    for (const entry of this.entries) {
+      if (entry.car.exploded && !entry.car.occupied) {
+        entry.respawnTimer += dt;
+        if (entry.respawnTimer >= 60) {
+          entry.car.repair();
+          entry.car.position.set(entry.spec.x, 0, entry.spec.z);
+          entry.car.heading = entry.spec.heading;
+          entry.car.speed = 0;
+          entry.car.impactVx = 0;
+          entry.car.impactVz = 0;
+          entry.car.angularVel = 0;
+          entry.car.snapToTerrain();
+          entry.respawnTimer = 0;
+        }
+      } else {
+        entry.respawnTimer = 0;
+      }
     }
   }
 
