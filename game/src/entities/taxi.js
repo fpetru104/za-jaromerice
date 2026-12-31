@@ -39,6 +39,7 @@ export class TaxiSystem {
     this.standPos = new THREE.Vector3(STAND_X, 0, STAND_Z);
     this.currentJob = null;
     this.missionActive = false;
+    this.returning = false;
     this.respawnTimer = 0;
     this.findRoadPath = null;
 
@@ -254,6 +255,7 @@ export class TaxiSystem {
   }
 
   resetTaxiToStand() {
+    this.car.occupied = false;
     this.car.repair();
     this.car.position.set(TAXI_X, 0, TAXI_Z);
     this.car.heading = TAXI_HEADING;
@@ -267,24 +269,30 @@ export class TaxiSystem {
   completeMission(onReturnPlayer) {
     const doneLabel = this.currentJob?.label || 'cíl';
     this.missionActive = false;
+    this.returning = true;
     this.beaconGroup.visible = false;
     this.hudEl.style.display = 'none';
 
     this.weaponSystem.money += REWARD_KC;
     this.weaponSystem.updateWeaponVisibility();
 
-    this.car.occupied = false;
-    this.resetTaxiToStand();
+    this.weaponSystem.showToast(
+      `Zakázka do obce ${doneLabel} dokončena! +5 000 Kč · Timelapse návrat na stanoviště…`,
+      4.5
+    );
 
     if (onReturnPlayer) {
-      onReturnPlayer(STAND_X + 2.2, STAND_Z - 0.5);
+      onReturnPlayer(TAXI_X, TAXI_Z, () => {
+        this.returning = false;
+        this.resetTaxiToStand();
+        this.pickNextJob();
+        this.weaponSystem.showToast(`Další taxi zakázka připravena: ${this.currentJob.label}`, 4.0);
+      });
+    } else {
+      this.returning = false;
+      this.resetTaxiToStand();
+      this.pickNextJob();
     }
-
-    this.pickNextJob();
-    this.weaponSystem.showToast(
-      `Zakázka do obce ${doneLabel} dokončena! +5 000 Kč · Další cíl: ${this.currentJob.label}`,
-      5.0
-    );
   }
 
   update(dt, activeCar, onReturnPlayer) {
@@ -300,7 +308,7 @@ export class TaxiSystem {
     }
 
     const drivingTaxi = activeCar === this.car;
-    if (drivingTaxi && !this.missionActive) {
+    if (drivingTaxi && !this.missionActive && !this.returning) {
       this.onEnterTaxi();
     }
 

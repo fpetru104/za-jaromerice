@@ -1245,13 +1245,16 @@ function animate() {
   if (!inChurchInterior) resolveCarCollisions(cars);
   weaponSystem.update(dt, cameraYaw, camera);
   autobazar.update(dt);
-  taxiSystem.update(dt, activeCar, (rx, rz) => {
-    activeCar = null;
-    player.position.set(rx, 0, rz);
-    player.snapToTerrain();
-    player.setActive(true);
-    modeBadgeEl.textContent = 'Chůze';
-    modeBadgeEl.classList.remove('driving');
+  taxiSystem.update(dt, activeCar, (tx, tz, onArrived) => {
+    startMapRoadTrip(tx, tz, 360, () => {
+      activeCar = null;
+      if (onArrived) onArrived();
+      player.position.set(tx + 2.2, 0, tz - 2.0);
+      player.snapToTerrain();
+      player.setActive(true);
+      modeBadgeEl.textContent = 'Chůze';
+      modeBadgeEl.classList.remove('driving');
+    });
   });
   let activeCarSpeed = 0;
   for (const c of cars) {
