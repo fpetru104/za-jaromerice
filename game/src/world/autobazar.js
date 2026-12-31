@@ -252,7 +252,7 @@ export class AutobazarKudlacek {
       addFenceSegment(p1, p2);
     }
 
-    // Severní vjezdová brána se štítem AUTOBAZAR KUDLÁČEK
+    // Severní vjezdová brána (pouze sloupky, bez horní cedule) + červené vlaječky u silnice
     const g1 = LOT_POLY[1];
     const g2 = LOT_POLY[2];
     const gateGroup = new THREE.Group();
@@ -260,19 +260,36 @@ export class AutobazarKudlacek {
     const gLen = Math.hypot(g2.x - g1.x, g2.z - g1.z);
 
     for (const s of [-gLen * 0.5, gLen * 0.5]) {
-      const pillar = new THREE.Mesh(new THREE.BoxGeometry(0.32, 3.6, 0.32), postMat);
-      pillar.position.set(Math.sin(gAng) * s, 1.8, Math.cos(gAng) * s);
+      const pillar = new THREE.Mesh(new THREE.BoxGeometry(0.28, 2.2, 0.28), postMat);
+      pillar.position.set(Math.sin(gAng) * s, 1.1, Math.cos(gAng) * s);
       pillar.castShadow = true;
       gateGroup.add(pillar);
     }
-    const gateTex = this.createSignTexture('AUTOBAZAR KUDLÁČEK', 'Prodej vozů Volkswagen · Vjezd');
-    const gateMat = new THREE.MeshStandardMaterial({ map: gateTex, emissive: 0xffffff, emissiveMap: gateTex, emissiveIntensity: 0.22 });
-    const banner = new THREE.Mesh(new THREE.BoxGeometry(0.22, 1.15, gLen + 0.6), gateMat);
-    banner.position.y = 3.55;
-    banner.rotation.y = gAng;
-    gateGroup.add(banner);
     this.group.add(gateGroup);
     this.terrainSynced.push({ obj: gateGroup, x: (g1.x + g2.x) * 0.5, z: (g1.z + g2.z) * 0.5, yOff: 0 });
+
+    // Červené bazarové vlaječky podél předního plotu u ulice Nová
+    const flagMat = new THREE.MeshStandardMaterial({ color: 0xdc2626, roughness: 0.6, side: THREE.DoubleSide });
+    const flagShape = new THREE.Shape();
+    flagShape.moveTo(0, 0);
+    flagShape.lineTo(0.65, -0.18);
+    flagShape.lineTo(0, -0.45);
+    flagShape.closePath();
+    const flagGeo = new THREE.ShapeGeometry(flagShape);
+
+    for (const fx of [-101, -96.5, -84.5, -79.5, -74.5]) {
+      const fz = 487.5 - ((fx + 102) / 31) * 3.0;
+      const fg = new THREE.Group();
+      const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.025, 2.9, 6), postMat);
+      pole.position.y = 1.45;
+      fg.add(pole);
+      const flag = new THREE.Mesh(flagGeo, flagMat);
+      flag.position.set(0, 2.85, 0);
+      flag.rotation.y = 0.35;
+      fg.add(flag);
+      this.group.add(fg);
+      this.terrainSynced.push({ obj: fg, x: fx, z: fz, yOff: 0 });
+    }
   }
 
   buildOfficeSignAndRing() {
