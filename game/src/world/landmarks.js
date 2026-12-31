@@ -1970,8 +1970,6 @@ function buildAutobusoveNadrazi(group, bounds, obb) {
     opacity: 0.55
   });
   const darkSteelMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.5, metalness: 0.4 });
-  const pavingMat = new THREE.MeshStandardMaterial({ color: 0xe2ca8a, roughness: 0.9 });
-  const asphaltMat = new THREE.MeshStandardMaterial({ color: 0x3f434a, roughness: 0.92 });
   const ledMat = new THREE.MeshStandardMaterial({ color: 0xef4444, emissive: 0xef4444, emissiveIntensity: 0.8 });
 
   // 1. Hlavní světle modrá budova nádraží s pultovou plechovou střechou
@@ -2002,18 +2000,7 @@ function buildAutobusoveNadrazi(group, bounds, obb) {
     busGroup.add(pane);
   }
 
-  // 2. Zámková dlažba nástupiště + asfaltový pruh pro autobusy + protější ostrůvek
-  const platMain = new THREE.Mesh(new THREE.BoxGeometry(len + 12, 0.12, 6.5), pavingMat);
-  platMain.position.set(0, 0.06, depth / 2 + 3.25);
-  busGroup.add(platMain);
-
-  const busLane = new THREE.Mesh(new THREE.BoxGeometry(len + 16, 0.08, 8.5), asphaltMat);
-  busLane.position.set(0, 0.04, depth / 2 + 10.75);
-  busGroup.add(busLane);
-
-  const platIsland = new THREE.Mesh(new THREE.BoxGeometry(len + 10, 0.12, 4.2), pavingMat);
-  platIsland.position.set(0, 0.06, depth / 2 + 17.1);
-  busGroup.add(platIsland);
+  // 2. Přístřešky a informační panel (bez levitující asfaltové desky)
 
   // 3. Skleněné zastávkové přístřešky (u budovy i na protějším ostrůvku)
   const addShelter = (sx, sz, rotY = 0) => {
@@ -2983,6 +2970,321 @@ export function createNamestiMiru(scene, terrain, collisionWorld = null) {
 }
 
 /**
+ * Postaví reklamní billboard Multifunkční sportovní haly na zelený trávník v zádech autobusového nádraží.
+ */
+export function createSportHallBillboard(scene, terrain, collisionWorld = null) {
+  const bx = -58.5;
+  const bz = -159.5;
+  const by = terrain.getSurfaceHeight(bx, bz);
+  const rotY = 0.45;
+
+  const group = new THREE.Group();
+  group.position.set(bx, by, bz);
+  group.rotation.y = rotY;
+
+  const steelMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.5, metalness: 0.65 });
+  const frameMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.55, metalness: 0.55 });
+
+  // Dvě ocelové nosné nohy zapuštěné do země
+  const legH = 6.2; // 4.2 m nad zemí + 2.0 m do země
+  for (const lx of [-4.1, 4.1]) {
+    const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.26, legH, 10), steelMat);
+    leg.position.set(lx, legH * 0.5 - 2.0, 0);
+    leg.castShadow = true;
+    leg.receiveShadow = true;
+    group.add(leg);
+
+    if (collisionWorld) {
+      const cos = Math.cos(rotY);
+      const sin = Math.sin(rotY);
+      const wx = bx + lx * cos;
+      const wz = bz - lx * sin;
+      collisionWorld.addBuilding({
+        minX: wx - 0.3,
+        maxX: wx + 0.3,
+        minZ: wz - 0.3,
+        maxZ: wz + 0.3,
+        roofY: by + 10.6
+      });
+    }
+  }
+
+  // Ocelový rám tabule (poměr stran 16:9 odpovídá obrázku haly)
+  const boardW = 11.2;
+  const boardH = 6.3;
+  const boardCy = 4.2 + boardH * 0.5;
+  const backing = new THREE.Mesh(new THREE.BoxGeometry(boardW + 0.35, boardH + 0.35, 0.28), frameMat);
+  backing.position.set(0, boardCy, 0);
+  backing.castShadow = true;
+  backing.receiveShadow = true;
+  group.add(backing);
+
+  const tex = new THREE.TextureLoader().load('./billboard-hala.jpg');
+  tex.colorSpace = THREE.SRGBColorSpace;
+  const posterMat = new THREE.MeshStandardMaterial({
+    map: tex,
+    emissive: 0xffffff,
+    emissiveMap: tex,
+    emissiveIntensity: 0.35,
+    roughness: 0.6,
+    metalness: 0.04
+  });
+  const posterFront = new THREE.Mesh(new THREE.PlaneGeometry(boardW, boardH), posterMat);
+  posterFront.position.set(0, boardCy, 0.16);
+  group.add(posterFront);
+
+  const posterBack = new THREE.Mesh(new THREE.PlaneGeometry(boardW, boardH), posterMat);
+  posterBack.position.set(0, boardCy, -0.16);
+  posterBack.rotation.y = Math.PI;
+  group.add(posterBack);
+
+  scene.add(group);
+  return group;
+}
+
+/**
+ * Postaví 3 výdejní boxy (AlzaBox, Z-BOX, PPL Box) na tři strany prostranství u autobusového nádraží.
+ */
+export function createParcelBoxes(scene, terrain, collisionWorld = null) {
+  const group = new THREE.Group();
+
+  const makeBoxTex = (brand, mainHex, accentHex, textHex) => {
+    const c = document.createElement('canvas');
+    c.width = 512;
+    c.height = 256;
+    const ctx = c.getContext('2d');
+    ctx.fillStyle = mainHex;
+    ctx.fillRect(0, 0, 512, 256);
+
+    // Horní pruh s názvem
+    ctx.fillStyle = accentHex;
+    ctx.fillRect(0, 0, 512, 46);
+    ctx.fillStyle = textHex;
+    ctx.font = 'bold 26px system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(brand, 256, 24);
+
+    // Mřížka výdejních schránek
+    const cols = 8;
+    const rows = 4;
+    const padX = 18;
+    const startY = 58;
+    const cellW = (512 - padX * 2) / cols;
+    const cellH = (244 - startY) / rows;
+    for (let r = 0; r < rows; r++) {
+      for (let col = 0; col < cols; col++) {
+        if (col === 3 && (r === 1 || r === 2)) continue; // místo pro obrazovku
+        const x = padX + col * cellW + 3;
+        const y = startY + r * cellH + 3;
+        ctx.fillStyle = '#e2e8f0';
+        ctx.fillRect(x, y, cellW - 6, cellH - 6);
+        ctx.strokeStyle = '#475569';
+        ctx.lineWidth = 2;
+        ctx.strokeRect(x, y, cellW - 6, cellH - 6);
+      }
+    }
+
+    // Dotykový ovládací panel uprostřed
+    const px = padX + 3 * cellW + 4;
+    const py = startY + cellH + 4;
+    ctx.fillStyle = '#0f172a';
+    ctx.fillRect(px, py, cellW - 8, cellH * 2 - 8);
+    ctx.fillStyle = '#38bdf8';
+    ctx.fillRect(px + 6, py + 8, cellW - 20, cellH - 6);
+
+    const tex = new THREE.CanvasTexture(c);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    return tex;
+  };
+
+  // Pozice na 3 stranách obdélníku chodníků naproti zastávkám (všechny čelem dovnitř ke středu plácku)
+  const centerX = -91.8;
+  const centerZ = -222.5;
+  const boxes = [
+    {
+      x: -87.0,
+      z: -230.6,
+      rotY: Math.atan2(8.9, -11.6) + Math.PI, // vlevo od hráče čelem dovnitř
+      brand: 'AlzaBox',
+      main: '#15803d',
+      accent: '#84cc16',
+      text: '#0f172a',
+      bodyColor: 0x166534
+    },
+    {
+      x: -88.2,
+      z: -219.2,
+      rotY: Math.atan2(centerX - -88.2, centerZ - -219.2), // v čele před hráčem čelem k němu
+      brand: 'GLS Box',
+      main: '#0c236e',
+      accent: '#f59e0b',
+      text: '#0f172a',
+      bodyColor: 0x0a1c59
+    },
+    {
+      x: -99.5,
+      z: -215.2,
+      rotY: Math.atan2(centerX - -99.5, centerZ - -215.2), // napravo u pravého chodníku čelem dovnitř
+      brand: 'Z-BOX',
+      main: '#b91c1c',
+      accent: '#f8fafc',
+      text: '#b91c1c',
+      bodyColor: 0x991b1b
+    }
+  ];
+
+  const boxW = 5.0;
+  const boxH = 2.25;
+  const boxD = 0.78;
+
+  for (const b of boxes) {
+    const by = terrain.getSurfaceHeight(b.x, b.z);
+    const bg = new THREE.Group();
+    bg.position.set(b.x, by, b.z);
+    bg.rotation.y = b.rotY;
+
+    const bodyMat = new THREE.MeshStandardMaterial({ color: b.bodyColor, roughness: 0.55, metalness: 0.15 });
+    const frontMat = new THREE.MeshStandardMaterial({
+      map: makeBoxTex(b.brand, b.main, b.accent, b.text),
+      roughness: 0.5,
+      metalness: 0.1
+    });
+
+    const body = new THREE.Mesh(new THREE.BoxGeometry(boxW, boxH + 0.5, boxD), bodyMat);
+    body.position.set(0, boxH * 0.5 - 0.25, 0);
+    body.castShadow = true;
+    body.receiveShadow = true;
+    bg.add(body);
+
+    const front = new THREE.Mesh(new THREE.PlaneGeometry(boxW - 0.08, boxH - 0.08), frontMat);
+    front.position.set(0, boxH * 0.5, boxD * 0.5 + 0.015);
+    bg.add(front);
+
+    // Malý horní kšilt
+    const roof = new THREE.Mesh(new THREE.BoxGeometry(boxW + 0.16, 0.08, boxD + 0.25), bodyMat);
+    roof.position.set(0, boxH + 0.04, 0.06);
+    roof.castShadow = true;
+    bg.add(roof);
+
+    group.add(bg);
+
+    if (collisionWorld) {
+      const cos = Math.cos(b.rotY);
+      const sin = Math.sin(b.rotY);
+      const hw = boxW * 0.5;
+      const hd = boxD * 0.5;
+      const pts = [
+        [-hw, -hd],
+        [hw, -hd],
+        [hw, hd],
+        [-hw, hd]
+      ].map(([lx, lz]) => ({
+        x: b.x + lx * cos + lz * sin,
+        z: b.z - lx * sin + lz * cos
+      }));
+      const xs = pts.map((p) => p.x);
+      const zs = pts.map((p) => p.z);
+      collisionWorld.addBuilding({
+        minX: Math.min(...xs),
+        maxX: Math.max(...xs),
+        minZ: Math.min(...zs),
+        maxZ: Math.max(...zs),
+        roofY: by + boxH + 0.1,
+        points: pts
+      });
+    }
+  }
+
+  scene.add(group);
+  return group;
+}
+
+/**
+ * Přidá 4 autobusové zastávky (skleněné přístřešky s lavičkou) do prostoru autobusového nádraží.
+ */
+export function createBusStops(scene, terrain, collisionWorld = null) {
+  const group = new THREE.Group();
+  const darkSteelMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.5, metalness: 0.4 });
+  const glassMat = new THREE.MeshStandardMaterial({
+    color: 0x38bdf8,
+    roughness: 0.15,
+    metalness: 0.2,
+    transparent: true,
+    opacity: 0.55
+  });
+  const benchMat = new THREE.MeshStandardMaterial({ color: 0x9a3412, roughness: 0.75 });
+
+  // Pozice a natočení 4 zastávek podél smyčky a chodníku u autobusového nádraží
+  const stops = [
+    { x: -63.0, z: -211.5, rotY: -2.17 },  // u chodníku před budovou vedle nádraží (v rovině s pravou zastávkou)
+    { x: -76.8, z: -222.0, rotY: 1.15 },   // vlevo od hráče podél smyčky
+    { x: -80.2, z: -235.5, rotY: 2.35 },   // vpravo od hráče (1. zastávka)
+    { x: -92.5, z: -246.8, rotY: 2.35 }    // vpravo od hráče (2. zastávka)
+  ];
+
+  for (const st of stops) {
+    const sy = terrain.getSurfaceHeight(st.x, st.z);
+    const sg = new THREE.Group();
+    sg.position.set(st.x, sy, st.z);
+    sg.rotation.y = st.rotY;
+
+    const sRoof = new THREE.Mesh(new THREE.BoxGeometry(6.8, 0.14, 2.1), darkSteelMat);
+    sRoof.position.set(0, 2.55, 0);
+    sRoof.rotation.x = 0.08;
+    sRoof.castShadow = true;
+    sg.add(sRoof);
+
+    const sBack = new THREE.Mesh(new THREE.BoxGeometry(6.5, 2.35, 0.08), glassMat);
+    sBack.position.set(0, 1.25, -0.85);
+    sg.add(sBack);
+
+    const bench = new THREE.Mesh(new THREE.BoxGeometry(3.4, 0.1, 0.45), benchMat);
+    bench.position.set(0, 0.48, -0.45);
+    sg.add(bench);
+
+    for (const px of [-3.1, 0, 3.1]) {
+      const post = new THREE.Mesh(new THREE.BoxGeometry(0.12, 2.75, 0.12), darkSteelMat);
+      post.position.set(px, 1.25, -0.85);
+      post.castShadow = true;
+      sg.add(post);
+    }
+
+    group.add(sg);
+
+    if (collisionWorld) {
+      const cos = Math.cos(st.rotY);
+      const sin = Math.sin(st.rotY);
+      const hw = 3.25;
+      const hd = 0.25;
+      const pts = [
+        [-hw, -0.85 - hd],
+        [hw, -0.85 - hd],
+        [hw, -0.85 + hd],
+        [-hw, -0.85 + hd]
+      ].map(([lx, lz]) => ({
+        x: st.x + lx * cos + lz * sin,
+        z: st.z - lx * sin + lz * cos
+      }));
+      const xs = pts.map((p) => p.x);
+      const zs = pts.map((p) => p.z);
+      collisionWorld.addBuilding({
+        minX: Math.min(...xs),
+        maxX: Math.max(...xs),
+        minZ: Math.min(...zs),
+        maxZ: Math.max(...zs),
+        roofY: sy + 2.7,
+        points: pts
+      });
+    }
+  }
+
+  scene.add(group);
+  return group;
+}
+
+
+/**
  * Vytvoří samostatnou scénu barokního interiéru kostela sv. Markéty
  * (bez kolize se sousedním zámkem, s vlastním osvětlením, freskami, lavicemi a oltářem).
  */
@@ -3610,3 +3912,4 @@ export function createSportovniAreal(scene, terrain, collisionWorld = null) {
   scene.add(group);
   return group;
 }
+

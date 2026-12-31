@@ -86,9 +86,9 @@ export class PlayerController {
       const lx = dx * cos - dz * sin;
       const lz = dx * sin + dz * cos;
 
-      const halfW = 0.88 + this.radius;
-      const halfL = (c.modelType === 'roomster' ? 2.12 : 1.78) + this.radius;
-      const roofH = c.position.y + (c.modelType === 'roomster' ? 1.52 : 1.4);
+      const halfW = (c.modelType === 'bus' ? 1.25 : 0.88) + this.radius;
+      const halfL = (c.modelType === 'bus' ? 5.1 : c.modelType === 'roomster' ? 2.12 : 1.78) + this.radius;
+      const roofH = c.position.y + (c.modelType === 'bus' ? 3.05 : c.modelType === 'roomster' ? 1.52 : 1.4);
 
       if (Math.abs(lx) < halfW && Math.abs(lz) < halfL) {
         if (this.position.y >= roofH - 0.35) {

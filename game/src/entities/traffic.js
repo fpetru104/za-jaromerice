@@ -16,40 +16,199 @@ const TRAFFIC_COLORS = [
  * Simuluje provoz barevných aut (VW up! a Škoda Roomster) po propojené silniční síti z GeoJSONu.
  */
 export class TrafficSystem {
-  constructor(scene, terrain, collisionWorld, roadPaths, cars = null, count = 96) {
+  constructor(scene, terrain, collisionWorld, roadPaths, cars = null, count = 96, busRoute = null, findRoadPath = null) {
+    this.scene = scene;
     this.terrain = terrain;
     this.roadPaths = roadPaths || [];
+    this.findRoadPath = findRoadPath;
     this.agents = [];
+    this.buses = [];
 
-    if (this.roadPaths.length === 0) return;
+    if (this.roadPaths.length > 0) {
+      // Předpočet napojení křižovatek mezi ulicemi (graf všech uzlů v okruhu 4.0 m)
+      this.nodeConnections = this.buildJunctionGraph(this.roadPaths);
 
-    // Předpočet napojení křižovatek mezi ulicemi (graf všech uzlů v okruhu 4.0 m)
-    this.nodeConnections = this.buildJunctionGraph(this.roadPaths);
+      for (let i = 0; i < count; i++) {
+        const pathIdx = Math.floor((i * 13 + 3) % this.roadPaths.length);
+        const path = this.roadPaths[pathIdx];
+        const model = i % 2 === 0 ? 'up' : 'roomster';
+        const color = TRAFFIC_COLORS[i % TRAFFIC_COLORS.length];
 
-    for (let i = 0; i < count; i++) {
-      const pathIdx = Math.floor((i * 13 + 3) % this.roadPaths.length);
-      const path = this.roadPaths[pathIdx];
-      const model = i % 2 === 0 ? 'up' : 'roomster';
-      const color = TRAFFIC_COLORS[i % TRAFFIC_COLORS.length];
+        const entity = new CarEntity(scene, terrain, collisionWorld, { model, color });
+        if (cars) cars.push(entity);
 
-      const entity = new CarEntity(scene, terrain, collisionWorld, { model, color });
-      if (cars) cars.push(entity);
+        const dir = i % 3 === 0 ? -1 : 1;
+        const maxSeg = Math.max(0, path.length - 2);
+        const segIdx = path.length >= 2 ? ((i * 3) % (maxSeg + 1)) + (dir < 0 ? 1 : 0) : 0;
 
-      const dir = i % 3 === 0 ? -1 : 1;
-      const maxSeg = Math.max(0, path.length - 2);
-      const segIdx = path.length >= 2 ? ((i * 3) % (maxSeg + 1)) + (dir < 0 ? 1 : 0) : 0;
-
-      this.agents.push({
-        entity,
-        pathIdx,
-        path,
-        segIdx: Math.min(path.length - 1, Math.max(0, segIdx)),
-        t: (i * 0.23) % 1,
-        dir,
-        speed: 8.5 + (i % 5) * 1.4,
-        rngSeed: (i * 9301 + 49297) % 233280
-      });
+        this.agents.push({
+          entity,
+          pathIdx,
+          path,
+          segIdx: Math.min(path.length - 1, Math.max(0, segIdx)),
+          t: (i * 0.23) % 1,
+          dir,
+          speed: 8.5 + (i % 5) * 1.4,
+          rngSeed: (i * 9301 + 49297) % 233280
+        });
+      }
     }
+
+    // Linkové autobusy: Moravské Budějovice -> Autobusové nádraží -> Třebíč (a zpět)
+    if (busRoute && busRoute.length >= 2) {
+      const busConfigs = [
+        { frac: 0.12, dir: 1, stripe: 0x0284c7 },
+        { frac: 0.45, dir: 1, stripe: 0xdc2626 },
+        { frac: 0.58, dir: -1, stripe: 0x0284c7 },
+        { frac: 0.86, dir: -1, stripe: 0x16a34a }
+      ];
+      for (const cfg of busConfigs) {
+        const entity = new CarEntity(scene, terrain, collisionWorld, { model: 'bus', color: cfg.stripe });
+        if (cars) cars.push(entity);
+        const startIdx = Math.max(1, Math.min(busRoute.length - 2, Math.floor(cfg.frac * (busRoute.length - 1))));
+        this.buses.push({
+          entity,
+          path: busRoute,
+          segIdx: startIdx,
+          t: 0,
+          dir: cfg.dir,
+          speed: 10.5,
+          stopTimer: 0,
+          stopCooldown: 0
+        });
+      }
+    }
+
+    // Čekající linkový autobus na autobusovém nádraží (CarEntity s fyzikou i zničitelností)
+    const waitX = -72.5;
+    const waitZ = -238.5;
+    const waitHeading = Math.atan2(-(-127.7 - waitX), -(-282.0 - waitZ));
+    const shuttleEntity = new CarEntity(scene, terrain, collisionWorld, {
+      model: 'bus',
+      color: 0x1d4ed8,
+      x: waitX,
+      z: waitZ,
+      heading: waitHeading
+    });
+    if (cars) cars.push(shuttleEntity);
+
+    this.shuttleBus = {
+      entity: shuttleEntity,
+      mesh: shuttleEntity.mesh,
+      wheels: shuttleEntity.wheels,
+      position: shuttleEntity.position,
+      heading: waitHeading,
+      speed: 0,
+      riding: false,
+      tripTime: 0,
+      tripDuration: 5.2,
+      startPos: new THREE.Vector3(waitX, shuttleEntity.position.y, waitZ),
+      endPos: new THREE.Vector3(waitX, shuttleEntity.position.y, waitZ),
+      destLabel: '',
+      onArrive: null
+    };
+  }
+
+  isNearShuttleBus(pos) {
+    if (!this.shuttleBus || this.shuttleBus.riding || this.shuttleBus.entity.exploded || this.shuttleBus.entity.occupied) {
+      return false;
+    }
+    return Math.hypot(pos.x - this.shuttleBus.position.x, pos.z - this.shuttleBus.position.z) < 7.0;
+  }
+
+  isShuttleRiding() {
+    return Boolean(this.shuttleBus?.riding);
+  }
+
+  startShuttleTrip(destX, destZ, destLabel, onArrive) {
+    if (!this.shuttleBus || this.shuttleBus.riding) return;
+    const sb = this.shuttleBus;
+    sb.riding = true;
+    sb.tripTime = 0;
+
+    let route = this.findRoadPath ? this.findRoadPath(sb.position.x, sb.position.z, destX, destZ) : [];
+    if (!route || route.length < 2) {
+      route = [
+        { x: sb.position.x, z: sb.position.z },
+        { x: destX, z: destZ }
+      ];
+    }
+
+    const cumDist = [0];
+    let totalDist = 0;
+    for (let i = 1; i < route.length; i++) {
+      totalDist += Math.hypot(route[i].x - route[i - 1].x, route[i].z - route[i - 1].z);
+      cumDist.push(totalDist);
+    }
+
+    sb.routePts = route;
+    sb.cumDist = cumDist;
+    sb.totalDist = Math.max(1, totalDist);
+    // Zrychlený timelapse po skutečných silnicích (~340 m/s, trvání 7 až 14 s)
+    sb.tripDuration = Math.max(7.0, Math.min(14.0, sb.totalDist / 340));
+    sb.destLabel = destLabel;
+    sb.onArrive = onArrive;
+  }
+
+  createBusMesh(stripeColor = 0x0284c7) {
+    const g = new THREE.Group();
+    const bodyMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.4, metalness: 0.15 });
+    const stripeMat = new THREE.MeshStandardMaterial({ color: stripeColor, roughness: 0.45 });
+    const glassMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.15, metalness: 0.7 });
+    const wheelMat = new THREE.MeshStandardMaterial({ color: 0x111827, roughness: 0.85 });
+    const ledMat = new THREE.MeshStandardMaterial({ color: 0xf59e0b, emissive: 0xf59e0b, emissiveIntensity: 0.85 });
+    const headMat = new THREE.MeshStandardMaterial({ color: 0xfef08a, emissive: 0xfef08a, emissiveIntensity: 0.7 });
+    const tailMat = new THREE.MeshStandardMaterial({ color: 0xef4444, emissive: 0xef4444, emissiveIntensity: 0.5 });
+
+    // Hlavní karoserie autobusu (délka 10.2 m, šířka 2.45 m, výška 2.75 m)
+    const hull = new THREE.Mesh(new THREE.BoxGeometry(2.45, 2.55, 10.2), bodyMat);
+    hull.position.set(0, 1.65, 0);
+    hull.castShadow = true;
+    hull.receiveShadow = true;
+    g.add(hull);
+
+    // Barevný pruh linky po bocích
+    const stripe = new THREE.Mesh(new THREE.BoxGeometry(2.48, 0.42, 10.22), stripeMat);
+    stripe.position.set(0, 0.95, 0);
+    g.add(stripe);
+
+    // Panoramatické čelní sklo (-Z je směr jízdy) a boční okna
+    const windshield = new THREE.Mesh(new THREE.BoxGeometry(2.26, 1.25, 0.08), glassMat);
+    windshield.position.set(0, 2.0, -5.09);
+    g.add(windshield);
+
+    const sideWin = new THREE.Mesh(new THREE.BoxGeometry(2.49, 1.05, 8.8), glassMat);
+    sideWin.position.set(0, 2.05, 0.15);
+    g.add(sideWin);
+
+    // Oranžový LED panel linky nad čelním sklem
+    const ledPanel = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.24, 0.09), ledMat);
+    ledPanel.position.set(0, 2.75, -5.1);
+    g.add(ledPanel);
+
+    // Přední a zadní světla
+    for (const sx of [-0.88, 0.88]) {
+      const hl = new THREE.Mesh(new THREE.BoxGeometry(0.35, 0.18, 0.08), headMat);
+      hl.position.set(sx, 0.72, -5.1);
+      g.add(hl);
+      const tl = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.22, 0.08), tailMat);
+      tl.position.set(sx, 0.82, 5.1);
+      g.add(tl);
+    }
+
+    // 4 velká kola autobusu
+    const wheelGeo = new THREE.CylinderGeometry(0.46, 0.46, 0.3, 18);
+    wheelGeo.rotateZ(Math.PI / 2);
+    const wheels = [];
+    for (const [wx, wz] of [[-1.12, -3.1], [1.12, -3.1], [-1.12, 3.0], [1.12, 3.0]]) {
+      const w = new THREE.Mesh(wheelGeo, wheelMat);
+      w.position.set(wx, 0.46, wz);
+      w.castShadow = true;
+      g.add(w);
+      wheels.push(w);
+    }
+
+    return { mesh: g, wheels };
   }
 
   buildJunctionGraph(roadPaths) {
@@ -210,6 +369,122 @@ export class TrafficSystem {
       a.entity.mesh.rotation.x = Math.atan2(yAhead - y, 1.5);
       for (const w of a.entity.wheels) {
         w.rotation.x -= effSpeed * dt * 3.1;
+      }
+    }
+
+    // Aktualizace linkových autobusů (Moravské Budějovice <-> Autobusové nádraží <-> Třebíč)
+    for (const b of this.buses) {
+      if (b.entity.occupied || b.entity.takenByPlayer || b.entity.exploded) continue;
+      if (b.entity.stunTimer > 0) continue;
+      if (b.stopCooldown > 0) b.stopCooldown = Math.max(0, b.stopCooldown - dt);
+      if (b.stopTimer > 0) {
+        b.stopTimer = Math.max(0, b.stopTimer - dt);
+        b.entity.trafficSpeed = 0;
+        continue;
+      }
+
+      const pts = b.path;
+      const nextIdx = b.segIdx + b.dir;
+      if (nextIdx < 0 || nextIdx >= pts.length) {
+        b.dir *= -1;
+        b.t = 0;
+        continue;
+      }
+
+      const p0 = pts[b.segIdx];
+      const p1 = pts[nextIdx];
+      const dx = p1.x - p0.x;
+      const dz = p1.z - p0.z;
+      const segLen = Math.hypot(dx, dz) || 1;
+      const ux = dx / segLen;
+      const uz = dz / segLen;
+
+      b.t += (b.speed * dt) / segLen;
+      if (b.t >= 1) {
+        b.segIdx = nextIdx;
+        b.t -= 1;
+        continue;
+      }
+
+      const laneX = -uz * 1.65;
+      const laneZ = ux * 1.65;
+      const x = p0.x + dx * b.t + laneX;
+      const z = p0.z + dz * b.t + laneZ;
+
+      // Krátké zastavení na zastávce na smyčce autobusového nádraží
+      if (b.stopCooldown <= 0 && Math.hypot(x - -75.0, z - -228.0) < 4.5) {
+        b.stopTimer = 2.5;
+        b.stopCooldown = 25;
+      }
+
+      const y = this.terrain.getSurfaceHeight(x, z) + 0.24;
+      const yAhead = this.terrain.getSurfaceHeight(x + ux * 2.5, z + uz * 2.5) + 0.24;
+      const heading = Math.atan2(-ux, -uz);
+
+      b.entity.position.set(x, y, z);
+      b.entity.heading = heading;
+      b.entity.trafficSpeed = b.speed;
+      b.entity.mesh.position.set(x, y, z);
+      b.entity.mesh.rotation.order = 'YXZ';
+      b.entity.mesh.rotation.y = heading;
+      b.entity.mesh.rotation.x = Math.atan2(yAhead - y, 2.5);
+      for (const w of b.entity.wheels) {
+        w.rotation.x -= b.speed * dt * 2.1;
+      }
+    }
+
+    // Aktualizace linkového autobusu v timelapsu po skutečné silniční síti
+    if (this.shuttleBus?.riding && this.shuttleBus.routePts?.length >= 2) {
+      const sb = this.shuttleBus;
+      sb.tripTime += dt;
+      const rawT = Math.min(1, sb.tripTime / sb.tripDuration);
+      const smoothT = rawT * rawT * (3 - 2 * rawT);
+      const targetDist = smoothT * sb.totalDist;
+
+      let seg = 0;
+      while (seg < sb.cumDist.length - 2 && sb.cumDist[seg + 1] < targetDist) {
+        seg++;
+      }
+      const d0 = sb.cumDist[seg];
+      const d1 = sb.cumDist[seg + 1];
+      const segLen = Math.max(0.01, d1 - d0);
+      const localT = Math.max(0, Math.min(1, (targetDist - d0) / segLen));
+
+      const p0 = sb.routePts[seg];
+      const p1 = sb.routePts[seg + 1];
+      const dx = p1.x - p0.x;
+      const dz = p1.z - p0.z;
+      const ux = dx / segLen;
+      const uz = dz / segLen;
+
+      const laneX = -uz * 1.65;
+      const laneZ = ux * 1.65;
+      const nx = p0.x + dx * localT + laneX;
+      const nz = p0.z + dz * localT + laneZ;
+      const ny = this.terrain.getSurfaceHeight(nx, nz) + 0.24;
+      const yAhead = this.terrain.getSurfaceHeight(nx + ux * 2.5, nz + uz * 2.5) + 0.24;
+      const targetHeading = Math.atan2(-ux, -uz);
+      sb.heading = targetHeading;
+
+      const deriv = 6 * rawT * (1 - rawT);
+      sb.speed = (sb.totalDist / sb.tripDuration) * deriv;
+      sb.position.set(nx, ny, nz);
+      sb.entity.heading = sb.heading;
+      sb.entity.trafficSpeed = sb.speed;
+      sb.mesh.position.copy(sb.position);
+      sb.mesh.rotation.order = 'YXZ';
+      sb.mesh.rotation.y = sb.heading;
+      sb.mesh.rotation.x = Math.atan2(yAhead - ny, 2.5);
+      for (const w of sb.wheels) {
+        w.rotation.x -= Math.min(45, sb.speed) * dt * 2.0;
+      }
+
+      if (rawT >= 1) {
+        sb.riding = false;
+        sb.speed = 0;
+        const cb = sb.onArrive;
+        sb.onArrive = null;
+        if (cb) cb(sb.position, sb.heading);
       }
     }
   }

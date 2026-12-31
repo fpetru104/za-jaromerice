@@ -10,7 +10,8 @@ export class CarEntity {
     this.collisionWorld = collisionWorld;
     this.modelType = options.model || 'up';
     this.bodyColor = options.color ?? 0xf8fafc;
-    this.baseColor = new THREE.Color(this.bodyColor);
+    this.baseColor = new THREE.Color(this.modelType === 'bus' ? 0xf8fafc : this.bodyColor);
+    this.stripeColor = this.bodyColor;
 
     this.position = new THREE.Vector3(options.x ?? -28, 0, options.z ?? -45);
     this.heading = options.heading ?? 0; // radiány, 0 = -Z
@@ -19,7 +20,7 @@ export class CarEntity {
     this.steerAngle = 0;
     this.touchSteer = 0;
     this.touchThrottle = 0;
-    this.radius = 1.55;
+    this.radius = this.modelType === 'bus' ? 1.95 : 1.55;
     this.occupied = false;
 
     // Fyzika nárazů a poškození
@@ -43,9 +44,11 @@ export class CarEntity {
     this.tailMat = null;
 
     this.mesh =
-      this.modelType === 'roomster'
-        ? this.createRoomsterMesh(this.bodyColor)
-        : this.createCarMesh(this.bodyColor);
+      this.modelType === 'bus'
+        ? this.createBusMesh(this.stripeColor)
+        : this.modelType === 'roomster'
+          ? this.createRoomsterMesh(this.bodyColor)
+          : this.createCarMesh(this.bodyColor);
     this.mesh.userData.carEntity = this;
     this.mesh.traverse((o) => {
       o.userData.carEntity = this;
@@ -425,6 +428,67 @@ export class CarEntity {
     return group;
   }
 
+  createBusMesh(stripeColor = 0x0284c7) {
+    const g = new THREE.Group();
+    const bodyMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.4, metalness: 0.15 });
+    const stripeMat = new THREE.MeshStandardMaterial({ color: stripeColor, roughness: 0.45 });
+    const glassMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.15, metalness: 0.7 });
+    const wheelMat = new THREE.MeshStandardMaterial({ color: 0x111827, roughness: 0.85 });
+    const ledMat = new THREE.MeshStandardMaterial({ color: 0xf59e0b, emissive: 0xf59e0b, emissiveIntensity: 0.85 });
+    const headMat = new THREE.MeshStandardMaterial({ color: 0xfef08a, emissive: 0xfef08a, emissiveIntensity: 0.7 });
+    const tailMat = new THREE.MeshStandardMaterial({ color: 0xef4444, emissive: 0xef4444, emissiveIntensity: 0.5 });
+
+    this.bodyMat = bodyMat;
+    this.lightMat = headMat;
+    this.tailMat = tailMat;
+
+    const hull = new THREE.Mesh(new THREE.BoxGeometry(2.45, 2.55, 10.2), bodyMat);
+    hull.position.set(0, 1.65, 0);
+    hull.castShadow = true;
+    hull.receiveShadow = true;
+    g.add(hull);
+    this.bodyMesh = hull;
+
+    const stripe = new THREE.Mesh(new THREE.BoxGeometry(2.48, 0.42, 10.22), stripeMat);
+    stripe.position.set(0, 0.95, 0);
+    g.add(stripe);
+
+    const windshield = new THREE.Mesh(new THREE.BoxGeometry(2.26, 1.25, 0.08), glassMat);
+    windshield.position.set(0, 2.0, -5.09);
+    g.add(windshield);
+
+    const sideWin = new THREE.Mesh(new THREE.BoxGeometry(2.49, 1.05, 8.8), glassMat);
+    sideWin.position.set(0, 2.05, 0.15);
+    g.add(sideWin);
+
+    const ledPanel = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.24, 0.09), ledMat);
+    ledPanel.position.set(0, 2.75, -5.1);
+    g.add(ledPanel);
+
+    for (const sx of [-0.88, 0.88]) {
+      const hl = new THREE.Mesh(new THREE.BoxGeometry(0.35, 0.18, 0.08), headMat);
+      hl.position.set(sx, 0.72, -5.1);
+      g.add(hl);
+      const tl = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.22, 0.08), tailMat);
+      tl.position.set(sx, 0.82, 5.1);
+      g.add(tl);
+    }
+
+    const wheelGeo = new THREE.CylinderGeometry(0.46, 0.46, 0.3, 18);
+    wheelGeo.rotateZ(Math.PI / 2);
+    for (const [wx, wz] of [[-1.12, -3.1], [1.12, -3.1], [-1.12, 3.0], [1.12, 3.0]]) {
+      const wGroup = new THREE.Group();
+      wGroup.position.set(wx, 0.46, wz);
+      const w = new THREE.Mesh(wheelGeo, wheelMat);
+      w.castShadow = true;
+      wGroup.add(w);
+      g.add(wGroup);
+      this.wheels.push(wGroup);
+    }
+
+    return g;
+  }
+
   snapToTerrain() {
     this.position.y = this.terrain.getSurfaceHeight(this.position.x, this.position.z) + 0.24;
     this.mesh.position.copy(this.position);
@@ -699,27 +763,33 @@ export class CarEntity {
     this.impactVx *= Math.max(0, 1 - dt * 4.5);
     this.impactVz *= Math.max(0, 1 - dt * 4.5);
 
-    const resolved = this.collisionWorld.resolveCircle(nextX, nextZ, this.radius);
-    this.position.x = resolved.x;
-    this.position.z = resolved.z;
+    const isFreeOrPlayer =
+      this.occupied ||
+      this.takenByPlayer ||
+      this.stunTimer > 0 ||
+      Math.abs(this.impactVx) > 0.2 ||
+      Math.abs(this.impactVz) > 0.2 ||
+      Math.abs(this.speed) > 0.1;
 
-    if (resolved.collided) {
-      const impactSpeed = Math.hypot(dirX * this.speed + this.impactVx, dirZ * this.speed + this.impactVz);
-      if (impactSpeed > 4.0) {
-        this.applyDamage(impactSpeed);
+    if (isFreeOrPlayer) {
+      const resolved = this.collisionWorld.resolveCircle(nextX, nextZ, this.radius);
+      this.position.x = resolved.x;
+      this.position.z = resolved.z;
+
+      if (resolved.collided) {
+        const impactSpeed = Math.hypot(dirX * this.speed + this.impactVx, dirZ * this.speed + this.impactVz);
+        if (impactSpeed > 4.0) {
+          this.applyDamage(impactSpeed);
+        }
+        this.speed = -this.speed * 0.25;
+        this.impactVx *= -0.25;
+        this.impactVz *= -0.25;
       }
-      this.speed = -this.speed * 0.25;
-      this.impactVx *= -0.25;
-      this.impactVz *= -0.25;
-    }
 
-    // Přizpůsobení terénu + výška vozovky (+0.24 m) + lehký náklon podle svahu
-    const yCenter = this.terrain.getSurfaceHeight(this.position.x, this.position.z) + 0.24;
-    const yFront = this.terrain.getSurfaceHeight(this.position.x + dirX * 1.5, this.position.z + dirZ * 1.5) + 0.24;
-    this.position.y = yCenter;
+      const yCenter = this.terrain.getSurfaceHeight(this.position.x, this.position.z) + 0.24;
+      const yFront = this.terrain.getSurfaceHeight(this.position.x + dirX * 1.5, this.position.z + dirZ * 1.5) + 0.24;
+      this.position.y = yCenter;
 
-    // Pokud auto řídí provoz a není sražené, TrafficSystem nastaví jeho pozici sám
-    if (this.occupied || this.takenByPlayer || this.stunTimer > 0 || Math.abs(this.impactVx) > 0.2 || Math.abs(this.impactVz) > 0.2 || Math.abs(this.speed) > 0.1 || this.trafficSpeed === 0) {
       this.mesh.position.copy(this.position);
       this.mesh.rotation.order = 'YXZ';
       this.mesh.rotation.y = this.heading;

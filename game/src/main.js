@@ -3,7 +3,7 @@ import { TerrainSystem } from './world/terrain.js';
 import { loadMapWorld } from './world/mapLoader.js';
 import { createChateauPark } from './world/park.js';
 import { createBuildingLabel } from './world/textures.js';
-import { LANDMARK_LOCATIONS, createEbottHill, createNamestiMiru, createSportovniAreal, createKostelInteriorScene } from './world/landmarks.js';
+import { LANDMARK_LOCATIONS, createEbottHill, createNamestiMiru, createSportovniAreal, createKostelInteriorScene, createSportHallBillboard, createBusStops, createParcelBoxes } from './world/landmarks.js';
 import { wgs84ToMeters, metersToWgs84 } from './world/geo.js';
 import { CollisionWorld } from './physics/collision.js';
 import { PlayerController } from './entities/player.js';
@@ -154,6 +154,11 @@ const keys = new Set();
 let cameraYaw = 0.2;
 let cameraPitch = 0.35;
 let cameraDist = 11;
+let busCamYaw = 0.35;
+let busCamYawOffset = 0;
+let busCamPitch = 0.72;
+let busCamDist = 125;
+let middleMouseDown = false;
 
 // Samostatné prostředí interiéru kostela sv. Markéty
 const kostelPos = wgs84ToMeters(LANDMARK_LOCATIONS.kostel.lon, LANDMARK_LOCATIONS.kostel.lat);
@@ -205,7 +210,109 @@ interiorBtnEl?.addEventListener('click', () => {
 let mapStats = null;
 let trafficSystem = null;
 let mapOpen = false;
+let busMenuOpen = false;
 let lastSpacePress = 0;
+
+// Modální okno výběru okolní obce pro čekající autobus na autobusovém nádraží
+const busMenuEl = document.createElement('div');
+busMenuEl.style.cssText =
+  'position:fixed;inset:0;z-index:60;display:none;align-items:center;justify-content:center;background:rgba(2,6,23,0.68);backdrop-filter:blur(4px);';
+document.body.appendChild(busMenuEl);
+
+const busPromptEl = document.createElement('button');
+busPromptEl.type = 'button';
+busPromptEl.textContent = 'Nastoupit do autobusu [E]';
+busPromptEl.style.cssText =
+  'position:fixed;left:50%;bottom:96px;transform:translateX(-50%);z-index:45;display:none;padding:10px 18px;border-radius:12px;background:rgba(15,23,42,0.9);color:#fde047;border:1px solid rgba(250,204,21,0.5);font:600 14px/1.2 system-ui,sans-serif;cursor:pointer;';
+document.body.appendChild(busPromptEl);
+busPromptEl.addEventListener('click', () => openBusMenu());
+
+function closeBusMenu() {
+  busMenuOpen = false;
+  busMenuEl.style.display = 'none';
+}
+
+function openBusMenu() {
+  if (!trafficSystem || trafficSystem.isShuttleRiding() || activeCar) return;
+  document.exitPointerLock?.();
+  busMenuOpen = true;
+
+  const villages = [
+    { key: 'blatnice', label: 'Blatnice' },
+    { key: 'bohusice', label: 'Bohušice' },
+    { key: 'bonov', label: 'Boňov' },
+    { key: 'lesunky', label: 'Lesůňky' },
+    { key: 'lukov', label: 'Lukov' },
+    { key: 'ohrazenice', label: 'Ohrazenice' },
+    { key: 'popovice', label: 'Popovice' },
+    { key: 'prilozany', label: 'Příložany' },
+    { key: 'pristpo', label: 'Příštpo' },
+    { key: 'ratiborice', label: 'Ratibořice' },
+    { key: 'vacenovice', label: 'Vacenovice' }
+  ];
+
+  const card = document.createElement('div');
+  card.style.cssText =
+    'width:min(420px,92vw);background:#0f172a;color:#f8fafc;border:1px solid rgba(255,255,255,0.18);border-radius:16px;padding:18px;font-family:system-ui,sans-serif;box-shadow:0 20px 50px rgba(0,0,0,0.55);';
+
+  const title = document.createElement('div');
+  title.textContent = 'Autobusová linka · Vyber cílovou obec';
+  title.style.cssText = 'font-size:16px;font-weight:700;margin-bottom:12px;color:#facc15;';
+  card.appendChild(title);
+
+  const grid = document.createElement('div');
+  grid.style.cssText = 'display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:12px;';
+
+  const startRide = (destX, destZ, label) => {
+    closeBusMenu();
+    player.setActive(false);
+    player.flying = false;
+    busCamYawOffset = 0;
+    busCamPitch = 0.72;
+    busCamYaw = trafficSystem.shuttleBus?.heading ?? 0;
+    cameraDist = Math.max(cameraDist, 14);
+    trafficSystem.startShuttleTrip(destX, destZ, label, (busPos) => {
+      player.position.set(busPos.x + 2.8, busPos.y, busPos.z);
+      player.snapToTerrain();
+      player.setActive(true);
+      modeBadgeEl.textContent = 'Chůze';
+    });
+  };
+
+  for (const v of villages) {
+    const loc = LANDMARK_LOCATIONS[v.key];
+    if (!loc) continue;
+    const { x, z } = wgs84ToMeters(loc.lon, loc.lat);
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.textContent = v.label;
+    btn.style.cssText =
+      'padding:9px 10px;border-radius:10px;border:1px solid rgba(255,255,255,0.14);background:#1e293b;color:#f8fafc;font:600 13px/1.2 system-ui,sans-serif;cursor:pointer;text-align:left;';
+    btn.addEventListener('click', () => startRide(x, z, v.label));
+    grid.appendChild(btn);
+  }
+  card.appendChild(grid);
+
+  const backBtn = document.createElement('button');
+  backBtn.type = 'button';
+  backBtn.textContent = 'Zpět na Autobusové nádraží Jaroměřice';
+  backBtn.style.cssText =
+    'width:100%;padding:9px 12px;border-radius:10px;border:1px solid rgba(56,189,248,0.45);background:#0c4a6e;color:#e0f2fe;font:600 13px/1.2 system-ui,sans-serif;cursor:pointer;margin-bottom:8px;';
+  backBtn.addEventListener('click', () => startRide(-72.5, -238.5, 'Autobusové nádraží'));
+  card.appendChild(backBtn);
+
+  const cancelBtn = document.createElement('button');
+  cancelBtn.type = 'button';
+  cancelBtn.textContent = 'Zavřít [Esc]';
+  cancelBtn.style.cssText =
+    'width:100%;padding:8px 12px;border-radius:10px;border:1px solid rgba(255,255,255,0.14);background:transparent;color:#94a3b8;font:600 13px/1.2 system-ui,sans-serif;cursor:pointer;';
+  cancelBtn.addEventListener('click', closeBusMenu);
+  card.appendChild(cancelBtn);
+
+  busMenuEl.innerHTML = '';
+  busMenuEl.appendChild(card);
+  busMenuEl.style.display = 'flex';
+}
 
 const mapView = { cx: 40, cz: 30, scale: 0.42 }; // px per meter
 
@@ -231,6 +338,7 @@ const getMapPins = () => {
     pins.push({ key, label: loc.label.replace(' Jaroměřice nad Rokytnou', ''), x, z, cat });
   }
   pins.push({ key: 'sportovni_areal', label: 'Sportovní areál', x: -351.0, z: 8.5, cat: 'landmark' });
+  pins.push({ key: 'autobusove_nadrazi', label: 'Autobusové nádraží', x: -74.0, z: -188.0, cat: 'landmark' });
   pins.push({ key: 'strelnice', label: 'Střelnice (Zbraně)', x: 332.8, z: 228.8, cat: 'landmark' });
   pins.push({ key: 'auto', label: 'Auto', x: car.position.x, z: car.position.z, cat: 'landmark' });
   return pins;
@@ -455,6 +563,8 @@ window.addEventListener('keydown', (e) => {
   if (e.code === 'KeyE') {
     if (inChurchInterior) {
       exitChurchInterior();
+    } else if (trafficSystem?.isNearShuttleBus(player.position) && !activeCar && !trafficSystem.isShuttleRiding()) {
+      openBusMenu();
     } else if (!toggleVehicle() && !activeCar && Math.hypot(player.position.x - kostelPos.x, player.position.z - kostelPos.z) < 26) {
       enterChurchInterior();
     }
@@ -471,8 +581,9 @@ window.addEventListener('keydown', (e) => {
   if (e.code === 'KeyM') {
     toggleMapModal();
   }
-  if (e.code === 'Escape' && mapOpen) {
-    toggleMapModal(false);
+  if (e.code === 'Escape') {
+    if (mapOpen) toggleMapModal(false);
+    if (busMenuOpen) closeBusMenu();
   }
 });
 
@@ -487,8 +598,11 @@ renderer.domElement.addEventListener('click', () => {
 renderer.domElement.addEventListener('contextmenu', (e) => e.preventDefault());
 
 window.addEventListener('mousedown', (e) => {
-  if (mapOpen) return;
-  if (e.button === 0 && document.pointerLockElement === renderer.domElement) {
+  if (mapOpen || busMenuOpen) return;
+  if (e.button === 1) {
+    e.preventDefault();
+    middleMouseDown = true;
+  } else if (e.button === 0 && document.pointerLockElement === renderer.domElement) {
     if (!activeCar && !inChurchInterior) {
       weaponSystem.shoot(camera);
     }
@@ -500,21 +614,32 @@ window.addEventListener('mousedown', (e) => {
 });
 
 window.addEventListener('mouseup', (e) => {
-  if (e.button === 2) {
+  if (e.button === 1) {
+    middleMouseDown = false;
+  } else if (e.button === 2) {
     weaponSystem.setAiming(false);
   }
 });
 
 window.addEventListener('mousemove', (e) => {
-  if (document.pointerLockElement === renderer.domElement) {
-    cameraYaw -= e.movementX * 0.0028;
-    cameraPitch = Math.max(0.08, Math.min(1.35, cameraPitch + e.movementY * 0.0025));
+  if (document.pointerLockElement === renderer.domElement || middleMouseDown) {
+    if (trafficSystem?.isShuttleRiding()) {
+      busCamYawOffset -= e.movementX * 0.004;
+      busCamPitch = Math.max(0.12, Math.min(1.42, busCamPitch + e.movementY * 0.0035));
+    } else {
+      cameraYaw -= e.movementX * 0.0028;
+      cameraPitch = Math.max(0.08, Math.min(1.35, cameraPitch + e.movementY * 0.0025));
+    }
   }
 });
 
 window.addEventListener(
   'wheel',
   (e) => {
+    if (trafficSystem?.isShuttleRiding()) {
+      busCamDist = Math.max(12, Math.min(280, busCamDist + e.deltaY * 0.08));
+      return;
+    }
     if (!mapOpen && !activeCar && !inChurchInterior && weaponSystem.hasAnyWeapon() && !e.ctrlKey) {
       weaponSystem.cycleWeapon(e.deltaY > 0 ? 1 : -1);
       return;
@@ -556,7 +681,12 @@ function toggleVehicle() {
       nearest.takenByPlayer = true;
       activeCar = nearest;
       player.setActive(false);
-      modeBadgeEl.textContent = nearest.modelType === 'roomster' ? 'Roomster' : 'VW up!';
+      modeBadgeEl.textContent =
+        nearest.modelType === 'bus'
+          ? 'Autobus'
+          : nearest.modelType === 'roomster'
+            ? 'Roomster'
+            : 'VW up!';
       modeBadgeEl.classList.add('driving');
       return true;
     }
@@ -758,7 +888,7 @@ async function init() {
     player.setLandmarkGroup(stats.landmarkGroup);
     player.setRoofMeshes(stats.roofMeshes);
     player.setGroundMeshes(stats.roadMeshes);
-    trafficSystem = new TrafficSystem(scene, terrain, collisionWorld, stats.roadPaths, cars, 96);
+    trafficSystem = new TrafficSystem(scene, terrain, collisionWorld, stats.roadPaths, cars, 96, stats.busRoute, stats.findRoadPath);
     const parkStats = createChateauPark(scene, terrain, collisionWorld);
     const namestiMeshes = createNamestiMiru(scene, terrain, collisionWorld);
     player.setGroundMeshes([
@@ -767,6 +897,9 @@ async function init() {
       ...(namestiMeshes || [])
     ]);
     createSportovniAreal(scene, terrain, collisionWorld);
+    createSportHallBillboard(scene, terrain, collisionWorld);
+    createBusStops(scene, terrain, collisionWorld);
+    createParcelBoxes(scene, terrain, collisionWorld);
 
     // Zelený kopec Hora Ebott + štítek na vrcholu
     const ebott = createEbottHill(scene, terrain);
@@ -814,25 +947,43 @@ function animate() {
     if (c === activeCar) activeCarSpeed = s;
   }
 
-  const activePos = activeCar ? activeCar.position : player.position;
-  const activeSpeed = activeCar ? activeCarSpeed : playerSpeed;
+  const isRidingBus = Boolean(trafficSystem?.isShuttleRiding());
+  const activePos = isRidingBus
+    ? trafficSystem.shuttleBus.position
+    : activeCar
+      ? activeCar.position
+      : player.position;
+  const activeSpeed = isRidingBus
+    ? trafficSystem.shuttleBus.speed
+    : activeCar
+      ? activeCarSpeed
+      : playerSpeed;
 
-  // Kamera třetí osoby s kolizí proti stěnám budov a terénu
-  const aiming = weaponSystem.isAiming && !activeCar && !inChurchInterior && weaponSystem.currentWeapon === 'pistol';
-  const targetFov = aiming ? 48 : 60;
+  // Kamera třetí osoby s kolizí proti stěnám budov a terénu (při timelapsu autobusu vzdálený pohled z výšky)
+  const aiming = weaponSystem.isAiming && !activeCar && !isRidingBus && !inChurchInterior && weaponSystem.currentWeapon === 'pistol';
+  const targetFov = aiming ? 48 : isRidingBus ? 52 : 60;
   if (Math.abs(camera.fov - targetFov) > 0.1) {
     camera.fov += (targetFov - camera.fov) * Math.min(1, dt * 12);
     camera.updateProjectionMatrix();
   }
 
-  const hasPistolOut = !activeCar && !inChurchInterior && weaponSystem.currentWeapon === 'pistol';
-  const targetY = activePos.y + (activeCar ? 1.6 : (hasPistolOut ? 2.28 : 1.7));
-  const dirXCam = Math.sin(cameraYaw) * Math.cos(cameraPitch);
-  const dirYCam = Math.sin(cameraPitch);
-  const dirZCam = Math.cos(cameraYaw) * Math.cos(cameraPitch);
-  let effectiveDist = aiming ? Math.min(cameraDist, 3.1) : cameraDist;
+  const hasPistolOut = !activeCar && !isRidingBus && !inChurchInterior && weaponSystem.currentWeapon === 'pistol';
+  const targetY = activePos.y + (isRidingBus ? 1.5 : activeCar?.modelType === 'bus' ? 2.2 : activeCar ? 1.6 : hasPistolOut ? 2.28 : 1.7);
+  if (isRidingBus) {
+    const targetBusYaw = trafficSystem.shuttleBus.heading + busCamYawOffset;
+    let diff = targetBusYaw - busCamYaw;
+    while (diff > Math.PI) diff -= Math.PI * 2;
+    while (diff < -Math.PI) diff += Math.PI * 2;
+    busCamYaw += diff * Math.min(1, dt * 4.5);
+  }
+  const useYaw = isRidingBus ? busCamYaw : cameraYaw;
+  const usePitch = isRidingBus ? busCamPitch : cameraPitch;
+  const dirXCam = Math.sin(useYaw) * Math.cos(usePitch);
+  const dirYCam = Math.sin(usePitch);
+  const dirZCam = Math.cos(useYaw) * Math.cos(usePitch);
+  let effectiveDist = isRidingBus ? busCamDist : aiming ? Math.min(cameraDist, 3.1) : cameraDist;
 
-  if (!inChurchInterior) {
+  if (!inChurchInterior && !isRidingBus) {
     if (mapStats?.landmarkGroup) {
       camDirVec.set(dirXCam, dirYCam, dirZCam);
       for (const yOff of [0, -0.35]) {
@@ -862,8 +1013,8 @@ function animate() {
     player.mesh.visible = effectiveDist >= 0.55;
   }
 
-  const rightX = Math.cos(cameraYaw);
-  const rightZ = -Math.sin(cameraYaw);
+  const rightX = Math.cos(useYaw);
+  const rightZ = -Math.sin(useYaw);
   const shoulderOff = aiming ? 0.55 : 0;
   const lookAtX = activePos.x + rightX * shoulderOff;
   const lookAtZ = activePos.z + rightZ * shoulderOff;
@@ -890,12 +1041,21 @@ function animate() {
     modeBadgeEl.textContent = 'Kostel sv. Markéty';
     interiorBtnEl?.classList.remove('hidden');
     if (interiorBtnEl) interiorBtnEl.textContent = 'Odejít z kostela [E]';
+    busPromptEl.style.display = 'none';
+  } else if (isRidingBus) {
+    modeBadgeEl.textContent = `Autobus → ${trafficSystem.shuttleBus.destLabel}`;
+    busPromptEl.style.display = 'none';
+    interiorBtnEl?.classList.add('hidden');
   } else {
     if (!activeCar) {
       modeBadgeEl.textContent = player.flying ? 'Létání' : 'Chůze';
     }
+    const nearBus = !activeCar && !busMenuOpen && trafficSystem?.isNearShuttleBus(player.position);
+    busPromptEl.style.display = nearBus ? 'block' : 'none';
+
     const nearKostel =
       !activeCar &&
+      !nearBus &&
       Math.hypot(player.position.x - kostelPos.x, player.position.z - kostelPos.z) < 26;
     if (interiorBtnEl) {
       interiorBtnEl.classList.toggle('hidden', !nearKostel);

@@ -556,6 +556,8 @@ export async function loadMapWorld(scene, terrain, collisionWorld) {
   scene.add(landmarkGroup);
   scene.add(labelGroup);
 
+  const { busRoute, findRoadPath } = buildRoadNetwork(geojson);
+
   return {
     sourceName,
     buildingCount,
@@ -563,6 +565,8 @@ export async function loadMapWorld(scene, terrain, collisionWorld) {
     waterCount,
     landmarkCount,
     roadPaths,
+    busRoute,
+    findRoadPath,
     roadMeshes,
     roofMeshes: proceduralRoofGroup.children,
     waterPaths,
@@ -1273,4 +1277,95 @@ function createFlatPolygonGeometry(pts, yHeight) {
   geo.rotateX(-Math.PI / 2);
   geo.translate(0, yHeight, 0);
   return geo;
+}
+
+/**
+ * Sestaví graf skutečné silniční sítě a vrací výchozí linkovou trasu autobusu
+ * i obecnou funkci `findRoadPath(sx, sz, ex, ez)` pro jízdu po silnicích.
+ */
+function buildRoadNetwork(geojson) {
+  const allowed = new Set(['primary', 'secondary', 'tertiary', 'residential', 'unclassified', 'service']);
+  const nodes = [];
+  const edges = [];
+
+  const getNode = (p) => {
+    for (let i = 0; i < nodes.length; i++) {
+      if (Math.hypot(nodes[i].x - p.x, nodes[i].z - p.z) < 2.0) return i;
+    }
+    nodes.push({ x: p.x, z: p.z });
+    edges.push([]);
+    return nodes.length - 1;
+  };
+
+  for (const f of geojson.features) {
+    if (f.geometry?.type === 'LineString' && allowed.has(f.properties?.highway)) {
+      const pts = f.geometry.coordinates.map(([lon, lat]) => wgs84ToMeters(lon, lat));
+      for (let i = 0; i < pts.length - 1; i++) {
+        const u = getNode(pts[i]);
+        const v = getNode(pts[i + 1]);
+        if (u === v) continue;
+        const d = Math.hypot(nodes[u].x - nodes[v].x, nodes[u].z - nodes[v].z);
+        edges[u].push({ to: v, d });
+        edges[v].push({ to: u, d });
+      }
+    }
+  }
+
+  const findClosest = (x, z) => {
+    let best = 0;
+    let bd = Infinity;
+    for (let i = 0; i < nodes.length; i++) {
+      const d = Math.hypot(nodes[i].x - x, nodes[i].z - z);
+      if (d < bd) {
+        bd = d;
+        best = i;
+      }
+    }
+    return best;
+  };
+
+  const shortestPath = (start, goal) => {
+    const dist = new Array(nodes.length).fill(Infinity);
+    const prev = new Array(nodes.length).fill(-1);
+    const vis = new Array(nodes.length).fill(false);
+    dist[start] = 0;
+    for (let iter = 0; iter < nodes.length; iter++) {
+      let u = -1;
+      for (let i = 0; i < nodes.length; i++) {
+        if (!vis[i] && (u === -1 || dist[i] < dist[u])) u = i;
+      }
+      if (u === -1 || dist[u] === Infinity || u === goal) break;
+      vis[u] = true;
+      for (const e of edges[u]) {
+        if (dist[u] + e.d < dist[e.to]) {
+          dist[e.to] = dist[u] + e.d;
+          prev[e.to] = u;
+        }
+      }
+    }
+    if (dist[goal] === Infinity) return [];
+    const path = [];
+    for (let cur = goal; cur !== -1; cur = prev[cur]) path.push(cur);
+    return path.reverse();
+  };
+
+  const findRoadPath = (sx, sz, ex, ez) => {
+    if (nodes.length < 2) return [];
+    const u0 = findClosest(sx, sz);
+    const u1 = findClosest(ex, ez);
+    const idxs = shortestPath(u0, u1);
+    return idxs.map((idx) => ({ ...nodes[idx] }));
+  };
+
+  let busRoute = [];
+  if (nodes.length >= 2) {
+    const nMB = findClosest(-1917, 2126);
+    const nAN = findClosest(-71.1, -227.1);
+    const nTR = findClosest(-1231, -1881);
+    const p1 = shortestPath(nMB, nAN);
+    const p2 = shortestPath(nAN, nTR);
+    busRoute = [...p1, ...p2.slice(1)].map((idx) => ({ ...nodes[idx] }));
+  }
+
+  return { busRoute, findRoadPath };
 }
