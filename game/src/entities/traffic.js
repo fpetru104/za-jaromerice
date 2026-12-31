@@ -228,29 +228,45 @@ export class TrafficSystem {
   buildJunctionGraph(roadPaths) {
     const graph = roadPaths.map((pts) => pts.map(() => []));
     const snapDistSq = 4.0 * 4.0;
+    const cellSize = 4.5;
+    const grid = new Map();
+
+    for (let pIdx = 0; pIdx < roadPaths.length; pIdx++) {
+      const pts = roadPaths[pIdx];
+      for (let i = 0; i < pts.length; i++) {
+        const pt = pts[i];
+        const key = `${Math.round(pt.x / cellSize)},${Math.round(pt.z / cellSize)}`;
+        let b = grid.get(key);
+        if (!b) {
+          b = [];
+          grid.set(key, b);
+        }
+        b.push({ pIdx, i, x: pt.x, z: pt.z });
+      }
+    }
 
     for (let pA = 0; pA < roadPaths.length; pA++) {
       const ptsA = roadPaths[pA];
       for (let iA = 0; iA < ptsA.length; iA++) {
         const a = ptsA[iA];
-        for (let pB = pA + 1; pB < roadPaths.length; pB++) {
-          const ptsB = roadPaths[pB];
-          for (let iB = 0; iB < ptsB.length; iB++) {
-            const b = ptsB[iB];
-            const dx = a.x - b.x;
-            const dz = a.z - b.z;
-            if (dx * dx + dz * dz <= snapDistSq) {
-              if (iB + 1 < ptsB.length) {
-                graph[pA][iA].push({ pathIdx: pB, segIdx: iB, dir: 1 });
-              }
-              if (iB - 1 >= 0) {
-                graph[pA][iA].push({ pathIdx: pB, segIdx: iB, dir: -1 });
-              }
-              if (iA + 1 < ptsA.length) {
-                graph[pB][iB].push({ pathIdx: pA, segIdx: iA, dir: 1 });
-              }
-              if (iA - 1 >= 0) {
-                graph[pB][iB].push({ pathIdx: pA, segIdx: iA, dir: -1 });
+        const gx = Math.round(a.x / cellSize);
+        const gz = Math.round(a.z / cellSize);
+        for (let dxC = -1; dxC <= 1; dxC++) {
+          for (let dzC = -1; dzC <= 1; dzC++) {
+            const bucket = grid.get(`${gx + dxC},${gz + dzC}`);
+            if (!bucket) continue;
+            for (const item of bucket) {
+              if (item.pIdx <= pA) continue;
+              const dx = a.x - item.x;
+              const dz = a.z - item.z;
+              if (dx * dx + dz * dz <= snapDistSq) {
+                const pB = item.pIdx;
+                const iB = item.i;
+                const ptsB = roadPaths[pB];
+                if (iB + 1 < ptsB.length) graph[pA][iA].push({ pathIdx: pB, segIdx: iB, dir: 1 });
+                if (iB - 1 >= 0) graph[pA][iA].push({ pathIdx: pB, segIdx: iB, dir: -1 });
+                if (iA + 1 < ptsA.length) graph[pB][iB].push({ pathIdx: pA, segIdx: iA, dir: 1 });
+                if (iA - 1 >= 0) graph[pB][iB].push({ pathIdx: pA, segIdx: iA, dir: -1 });
               }
             }
           }

@@ -904,18 +904,38 @@ btnTouchRepair?.addEventListener('click', () => {
   activeCar?.repair();
 });
 
+const loadingScreenEl = document.getElementById('loading-screen');
+const loadingBarEl = document.getElementById('loading-bar');
+const loadingStatusEl = document.getElementById('loading-status');
+
+function setLoadingProgress(pct, text) {
+  if (loadingBarEl) loadingBarEl.style.width = `${pct}%`;
+  if (loadingStatusEl && text) loadingStatusEl.textContent = text;
+}
+
+function hideLoadingScreen() {
+  if (!loadingScreenEl) return;
+  loadingScreenEl.style.opacity = '0';
+  setTimeout(() => {
+    loadingScreenEl.style.display = 'none';
+  }, 460);
+}
+
 // Inicializace terénu a GeoJSON světa
 async function init() {
+  setLoadingProgress(20, 'Načítám výškopisný terén (ČÚZK DEM)…');
   const hasDem = await terrain.loadOptionalDem('/terrain.json');
   const terrainMesh = terrain.createMesh(12000, 480);
   scene.add(terrainMesh);
 
   try {
+    setLoadingProgress(45, 'Načítám budovy, silnice a řeku (map.geojson)…');
     const stats = await loadMapWorld(scene, terrain, collisionWorld);
     mapStats = stats;
     player.setLandmarkGroup(stats.landmarkGroup);
     player.setRoofMeshes(stats.roofMeshes);
     player.setGroundMeshes(stats.roadMeshes);
+    setLoadingProgress(75, 'Stavím park, náměstí, dopravu a linkové autobusy…');
     trafficSystem = new TrafficSystem(scene, terrain, collisionWorld, stats.roadPaths, cars, 96, stats.busRoute, stats.findRoadPath);
     const parkStats = createChateauPark(scene, terrain, collisionWorld);
     const namestiMeshes = createNamestiMiru(scene, terrain, collisionWorld);
@@ -957,6 +977,8 @@ async function init() {
   player.snapToTerrain();
   weaponSystem.refreshPositions();
   cars.forEach((c) => c.snapToTerrain());
+  setLoadingProgress(100, 'Svět připraven!');
+  setTimeout(hideLoadingScreen, 280);
 }
 
 init();

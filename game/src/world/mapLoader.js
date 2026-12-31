@@ -1287,14 +1287,32 @@ function buildRoadNetwork(geojson) {
   const allowed = new Set(['primary', 'secondary', 'tertiary', 'residential', 'unclassified', 'service']);
   const nodes = [];
   const edges = [];
+  const cellMap = new Map();
+  const cellSize = 2.5;
 
   const getNode = (p) => {
-    for (let i = 0; i < nodes.length; i++) {
-      if (Math.hypot(nodes[i].x - p.x, nodes[i].z - p.z) < 2.0) return i;
+    const gx = Math.round(p.x / cellSize);
+    const gz = Math.round(p.z / cellSize);
+    for (let dx = -1; dx <= 1; dx++) {
+      for (let dz = -1; dz <= 1; dz++) {
+        const bucket = cellMap.get(`${gx + dx},${gz + dz}`);
+        if (!bucket) continue;
+        for (const idx of bucket) {
+          if (Math.hypot(nodes[idx].x - p.x, nodes[idx].z - p.z) < 2.0) return idx;
+        }
+      }
     }
+    const id = nodes.length;
     nodes.push({ x: p.x, z: p.z });
     edges.push([]);
-    return nodes.length - 1;
+    const key = `${gx},${gz}`;
+    let b = cellMap.get(key);
+    if (!b) {
+      b = [];
+      cellMap.set(key, b);
+    }
+    b.push(id);
+    return id;
   };
 
   for (const f of geojson.features) {
@@ -1325,24 +1343,56 @@ function buildRoadNetwork(geojson) {
   };
 
   const shortestPath = (start, goal) => {
-    const dist = new Array(nodes.length).fill(Infinity);
-    const prev = new Array(nodes.length).fill(-1);
-    const vis = new Array(nodes.length).fill(false);
+    const dist = new Float64Array(nodes.length);
+    dist.fill(Infinity);
+    const prev = new Int32Array(nodes.length);
+    prev.fill(-1);
     dist[start] = 0;
-    for (let iter = 0; iter < nodes.length; iter++) {
-      let u = -1;
-      for (let i = 0; i < nodes.length; i++) {
-        if (!vis[i] && (u === -1 || dist[i] < dist[u])) u = i;
+
+    // Binární min-halda pro O(E log V) místo O(V^2)
+    const heap = [{ u: start, d: 0 }];
+    while (heap.length > 0) {
+      const top = heap[0];
+      const last = heap.pop();
+      if (heap.length > 0) {
+        heap[0] = last;
+        let idx = 0;
+        const len = heap.length;
+        while (true) {
+          let s = idx;
+          const l = idx * 2 + 1;
+          const r = idx * 2 + 2;
+          if (l < len && heap[l].d < heap[s].d) s = l;
+          if (r < len && heap[r].d < heap[s].d) s = r;
+          if (s === idx) break;
+          const tmp = heap[idx];
+          heap[idx] = heap[s];
+          heap[s] = tmp;
+          idx = s;
+        }
       }
-      if (u === -1 || dist[u] === Infinity || u === goal) break;
-      vis[u] = true;
+      const u = top.u;
+      if (top.d > dist[u]) continue;
+      if (u === goal) break;
       for (const e of edges[u]) {
-        if (dist[u] + e.d < dist[e.to]) {
-          dist[e.to] = dist[u] + e.d;
+        const nd = dist[u] + e.d;
+        if (nd < dist[e.to]) {
+          dist[e.to] = nd;
           prev[e.to] = u;
+          heap.push({ u: e.to, d: nd });
+          let idx = heap.length - 1;
+          while (idx > 0) {
+            const p = (idx - 1) >> 1;
+            if (heap[p].d <= heap[idx].d) break;
+            const tmp = heap[p];
+            heap[p] = heap[idx];
+            heap[idx] = tmp;
+            idx = p;
+          }
         }
       }
     }
+
     if (dist[goal] === Infinity) return [];
     const path = [];
     for (let cur = goal; cur !== -1; cur = prev[cur]) path.push(cur);

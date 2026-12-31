@@ -449,11 +449,11 @@ export class PlayerController {
 
     const carRoofY = this.resolveCarCollisions();
     const terrainYAfter = this.indoorMode ? 0 : this.terrain.getSurfaceHeight(this.position.x, this.position.z, this.position.y);
-    const roadYAfter = this.getRoadSurfaceHeight(this.position.x, this.position.z, this.position.y);
-    const roofMeshYAfter = this.getRoofSurfaceHeight(this.position.x, this.position.z, this.position.y);
-    const customRoofAfter = this.getCustomLandmarkHeight(this.position.x, this.position.z, this.position.y);
     const activeColForRoof = this.indoorMode ? this.indoorCollisionWorld : this.collisionWorld;
     const boxRoofAfter = activeColForRoof ? activeColForRoof.getRoofHeightAt(this.position.x, this.position.z) : -Infinity;
+    const roadYAfter = this.flying ? -Infinity : this.getRoadSurfaceHeight(this.position.x, this.position.z, this.position.y);
+    const roofMeshYAfter = boxRoofAfter > -Infinity ? this.getRoofSurfaceHeight(this.position.x, this.position.z, this.position.y) : -Infinity;
+    const customRoofAfter = this.position.y > terrainYAfter + 1.5 ? this.getCustomLandmarkHeight(this.position.x, this.position.z, this.position.y) : -Infinity;
     const groundY = Math.max(terrainYAfter, roadYAfter, roofMeshYAfter, boxRoofAfter, customRoofAfter, carRoofY);
 
     if (this.flying) {
