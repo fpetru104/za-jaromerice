@@ -8,7 +8,7 @@ const TAXI_Z = -216.8;
 const TAXI_HEADING = Math.atan2(-( -40.5 - (-53.6) ), -( -209.3 - (-218.3) ));
 const STAND_X = -55.0;
 const STAND_Z = -219.5;
-const REWARD_KC = 5000;
+const RATE_KC_PER_KM = 1000;
 
 const TAXI_VILLAGES = [
   'blatnice',
@@ -114,7 +114,7 @@ export class TaxiSystem {
     ctx.fillText('TAXI', 128, 52);
     ctx.fillStyle = '#f8fafc';
     ctx.font = '600 18px system-ui, sans-serif';
-    ctx.fillText('Zakázka 5 000 Kč', 128, 92);
+    ctx.fillText('1 000 Kč/km', 128, 92);
     const tex = new THREE.CanvasTexture(c);
     tex.colorSpace = THREE.SRGBColorSpace;
 
@@ -199,13 +199,24 @@ export class TaxiSystem {
   }
 
   snapJobToRoad(job) {
-    if (!this.findRoadPath) return;
-    const route = this.findRoadPath(0, 0, job.rawX, job.rawZ);
-    if (route && route.length > 0) {
-      const endPt = route[route.length - 1];
-      job.x = endPt.x;
-      job.z = endPt.z;
+    let distMeters = Math.hypot(job.rawX - TAXI_X, job.rawZ - TAXI_Z);
+    if (this.findRoadPath) {
+      const route = this.findRoadPath(TAXI_X, TAXI_Z, job.rawX, job.rawZ);
+      if (route && route.length > 0) {
+        const endPt = route[route.length - 1];
+        job.x = endPt.x;
+        job.z = endPt.z;
+        distMeters = 0;
+        for (let i = 1; i < route.length; i++) {
+          distMeters += Math.hypot(route[i].x - route[i - 1].x, route[i].z - route[i - 1].z);
+        }
+        if (distMeters < 50) {
+          distMeters = Math.hypot(job.x - TAXI_X, job.z - TAXI_Z);
+        }
+      }
     }
+    job.distKm = distMeters / 1000;
+    job.reward = Math.max(500, Math.round(job.distKm * RATE_KC_PER_KM));
   }
 
   pickNextJob() {
@@ -220,7 +231,9 @@ export class TaxiSystem {
       rawX: x,
       rawZ: z,
       x,
-      z
+      z,
+      distKm: 0,
+      reward: 1000
     };
     this.snapJobToRoad(this.currentJob);
     const by = this.terrain.getSurfaceHeight(this.currentJob.x, this.currentJob.z);
@@ -244,14 +257,19 @@ export class TaxiSystem {
 
   getPromptText() {
     const dest = this.currentJob?.label || 'okolní obec';
-    return `Nastoupit do Taxi · Zakázka: ${dest} (+5 000 Kč) [E]`;
+    const rewardStr = this.weaponSystem.formatKc(this.currentJob?.reward || 1000);
+    return `Nastoupit do Taxi · Zakázka: ${dest} (${rewardStr}) [E]`;
   }
 
   onEnterTaxi() {
     if (!this.currentJob) this.pickNextJob();
     this.missionActive = true;
     this.beaconGroup.visible = true;
-    this.weaponSystem.showToast(`Taxi zakázka: Dovez zákazníka do obce ${this.currentJob.label} (odměna 5 000 Kč)!`, 4.5);
+    const rewardStr = this.weaponSystem.formatKc(this.currentJob.reward);
+    this.weaponSystem.showToast(
+      `Taxi zakázka: Dovez zákazníka do obce ${this.currentJob.label} (odměna ${rewardStr})!`,
+      4.5
+    );
   }
 
   resetTaxiToStand() {
@@ -268,16 +286,17 @@ export class TaxiSystem {
 
   completeMission(onReturnPlayer) {
     const doneLabel = this.currentJob?.label || 'cíl';
+    const reward = this.currentJob?.reward || 1000;
     this.missionActive = false;
     this.returning = true;
     this.beaconGroup.visible = false;
     this.hudEl.style.display = 'none';
 
-    this.weaponSystem.money += REWARD_KC;
+    this.weaponSystem.money += reward;
     this.weaponSystem.updateWeaponVisibility();
 
     this.weaponSystem.showToast(
-      `Zakázka do obce ${doneLabel} dokončena! +5 000 Kč · Timelapse návrat na stanoviště…`,
+      `Zakázka do obce ${doneLabel} dokončena! +${this.weaponSystem.formatKc(reward)} · Timelapse návrat na stanoviště…`,
       4.5
     );
 
@@ -316,7 +335,7 @@ export class TaxiSystem {
     if (this.missionActive && this.currentJob) {
       const dist = Math.hypot(this.car.position.x - this.currentJob.x, this.car.position.z - this.currentJob.z);
       this.hudEl.style.display = 'block';
-      this.hudEl.textContent = `Taxi zakázka: ${this.currentJob.label} · Zbývá ${Math.round(dist)} m · Odměna: 5 000 Kč`;
+      this.hudEl.textContent = `Taxi zakázka: ${this.currentJob.label} · Zbývá ${Math.round(dist)} m · Odměna: ${this.weaponSystem.formatKc(this.currentJob.reward)}`;
 
       if (drivingTaxi && dist < 6.2) {
         this.completeMission(onReturnPlayer);
