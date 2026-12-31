@@ -55,6 +55,7 @@ export class WeaponSystem {
     this.collisionWorld = collisionWorld;
 
     this.money = 500;
+    this.bankMoney = 0;
     this.ammo = 0;
     this.weapons = ['none'];
     this.selectedIdx = 0;
@@ -620,27 +621,34 @@ export class WeaponSystem {
     card.appendChild(title);
 
     const bal = document.createElement('div');
-    bal.textContent = `Aktuální hotovost: ${this.formatKc(this.money)}`;
-    bal.style.cssText = 'font-size:14px;color:#4ade80;font-weight:600;margin-bottom:14px;';
+    bal.style.cssText =
+      'display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:14px;padding:10px;border-radius:10px;background:#1e293b;';
+    const updateBalances = () => {
+      bal.innerHTML = `
+        <div><div style="font-size:11px;color:#94a3b8;">Hotovost u sebe</div><div style="font-size:15px;font-weight:700;color:#4ade80;">${this.formatKc(this.money)}</div></div>
+        <div><div style="font-size:11px;color:#94a3b8;">Uloženo v bankomatu</div><div style="font-size:15px;font-weight:700;color:#38bdf8;">${this.formatKc(this.bankMoney)}</div></div>
+      `;
+    };
+    updateBalances();
     card.appendChild(bal);
 
     const label = document.createElement('div');
-    label.textContent = 'Zadej částku k výběru (Kč, bez omezení):';
+    label.textContent = 'Zadej částku (Kč):';
     label.style.cssText = 'font-size:13px;color:#cbd5e1;margin-bottom:6px;';
     card.appendChild(label);
 
     const input = document.createElement('input');
     input.type = 'number';
     input.min = '1';
-    input.step = '100';
-    input.value = '2000';
+    input.step = '50';
+    input.value = '500';
     input.style.cssText =
       'width:100%;box-sizing:border-box;padding:10px 12px;border-radius:10px;border:1px solid rgba(255,255,255,0.2);background:#1e293b;color:#f8fafc;font:600 15px system-ui,sans-serif;margin-bottom:10px;';
     card.appendChild(input);
 
     const quickRow = document.createElement('div');
     quickRow.style.cssText = 'display:grid;grid-template-columns:repeat(4,1fr);gap:6px;margin-bottom:12px;';
-    for (const amt of [500, 2000, 10000, 50000]) {
+    for (const amt of [100, 500, 1000, 5000]) {
       const qb = document.createElement('button');
       qb.type = 'button';
       qb.textContent = `+${amt.toLocaleString('cs-CZ')}`;
@@ -653,20 +661,49 @@ export class WeaponSystem {
     }
     card.appendChild(quickRow);
 
+    const actionRow = document.createElement('div');
+    actionRow.style.cssText = 'display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:8px;';
+
+    const depositBtn = document.createElement('button');
+    depositBtn.type = 'button';
+    depositBtn.textContent = 'Uložit peníze';
+    depositBtn.style.cssText =
+      'padding:10px;border-radius:10px;border:none;background:#16a34a;color:#fff;font:700 14px system-ui,sans-serif;cursor:pointer;';
+    depositBtn.addEventListener('click', () => {
+      const val = Math.max(0, Math.floor(Number(input.value) || 0));
+      if (val <= 0) return;
+      if (val > this.money) {
+        this.showToast('Nemáš u sebe tolik hotovosti!');
+        return;
+      }
+      this.money -= val;
+      this.bankMoney += val;
+      updateBalances();
+      this.updateWeaponVisibility();
+      this.showToast(`Uloženo ${this.formatKc(val)} do bankomatu`);
+    });
+    actionRow.appendChild(depositBtn);
+
     const withdrawBtn = document.createElement('button');
     withdrawBtn.type = 'button';
     withdrawBtn.textContent = 'Vybrat peníze';
     withdrawBtn.style.cssText =
-      'width:100%;padding:10px;border-radius:10px;border:none;background:#0284c7;color:#fff;font:700 14px system-ui,sans-serif;cursor:pointer;margin-bottom:8px;';
+      'padding:10px;border-radius:10px;border:none;background:#0284c7;color:#fff;font:700 14px system-ui,sans-serif;cursor:pointer;';
     withdrawBtn.addEventListener('click', () => {
       const val = Math.max(0, Math.floor(Number(input.value) || 0));
       if (val <= 0) return;
+      if (val > this.bankMoney) {
+        this.showToast('V bankomatu nemáš tolik uložených peněz!');
+        return;
+      }
+      this.bankMoney -= val;
       this.money += val;
-      bal.textContent = `Aktuální hotovost: ${this.formatKc(this.money)}`;
+      updateBalances();
       this.updateWeaponVisibility();
       this.showToast(`Vybráno ${this.formatKc(val)} z bankomatu`);
     });
-    card.appendChild(withdrawBtn);
+    actionRow.appendChild(withdrawBtn);
+    card.appendChild(actionRow);
 
     const closeBtn = document.createElement('button');
     closeBtn.type = 'button';
@@ -1005,7 +1042,7 @@ export class WeaponSystem {
     // Zobrazení výzvy [E] u bankomatu nebo Střelnice
     if (this.promptEl) {
       if (!this.menuOpen && this.isNearAtm(this.player.position)) {
-        this.promptEl.textContent = 'Vybrat peníze z bankomatu [E]';
+        this.promptEl.textContent = 'Bankomat – vklad a výběr [E]';
         this.promptEl.style.display = 'block';
       } else if (!this.menuOpen && this.isNearShootingRange(this.player.position)) {
         this.promptEl.textContent = 'Otevřít obchod Střelnice [E]';
