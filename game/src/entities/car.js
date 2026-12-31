@@ -20,8 +20,11 @@ export class CarEntity {
     this.steerAngle = 0;
     this.touchSteer = 0;
     this.touchThrottle = 0;
-    this.radius = this.modelType === 'bus' ? 1.95 : 1.55;
+    this.radius = this.modelType === 'bus' ? 1.95 : this.modelType === 'vw_transporter' ? 1.75 : 1.55;
     this.occupied = false;
+    this.lockedForSale = Boolean(options.lockedForSale);
+    this.salePrice = options.salePrice ?? 0;
+    this.displayName = options.displayName ?? '';
 
     // Fyzika nárazů a poškození
     this.impactVx = 0;
@@ -48,7 +51,9 @@ export class CarEntity {
         ? this.createBusMesh(this.stripeColor)
         : this.modelType === 'roomster'
           ? this.createRoomsterMesh(this.bodyColor)
-          : this.createCarMesh(this.bodyColor);
+          : ['vw_golf', 'vw_passat', 'vw_tiguan', 'vw_transporter', 'vw_beetle'].includes(this.modelType)
+            ? this.createVwMesh(this.modelType, this.bodyColor)
+            : this.createCarMesh(this.bodyColor);
     this.mesh.userData.carEntity = this;
     this.mesh.traverse((o) => {
       o.userData.carEntity = this;
@@ -246,6 +251,170 @@ export class CarEntity {
     return group;
   }
 
+  createVwMesh(type, colorHex = 0xf8fafc) {
+    const group = new THREE.Group();
+    const bodyMat = new THREE.MeshStandardMaterial({ color: colorHex, roughness: 0.22, metalness: 0.34 });
+    const glassMat = new THREE.MeshStandardMaterial({ color: 0x0f1b2b, roughness: 0.06, metalness: 0.85 });
+    const trimMat = new THREE.MeshStandardMaterial({ color: 0x111827, roughness: 0.7 });
+    const chromeMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.2, metalness: 0.85 });
+    const rimMat = new THREE.MeshStandardMaterial({ color: 0xcbd5e1, roughness: 0.3, metalness: 0.75 });
+    const tireMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.85 });
+    const lightMat = new THREE.MeshStandardMaterial({ color: 0xfef08a, emissive: 0xfef08a, emissiveIntensity: 0.85 });
+    const tailMat = new THREE.MeshStandardMaterial({ color: 0xef4444, emissive: 0xb91c1c, emissiveIntensity: 0.65 });
+
+    const specs = {
+      vw_golf: {
+        bodyW: 1.54, wheelR: 0.34, wheelX: 0.87, wheelZ: 1.35,
+        pts: [[-2.02, 0.28], [-2.12, 0.56], [-1.96, 0.86], [-1.18, 0.96], [-0.62, 1.44], [1.46, 1.44], [1.86, 1.16], [2.04, 0.58], [1.96, 0.28]],
+        ws: [-1.22, 1.00, -0.94, 1.38, -0.62, 1.53],
+        winY: 1.19, winH: 0.38, winZ: 0.36, winLen: 1.95,
+        frontZ: -2.14, rearZ: 2.06, hlY: 0.66, roofRails: false, spoiler: true, roundHL: false
+      },
+      vw_passat: {
+        bodyW: 1.58, wheelR: 0.35, wheelX: 0.90, wheelZ: 1.48,
+        pts: [[-2.26, 0.28], [-2.36, 0.58], [-2.16, 0.86], [-1.22, 0.96], [-0.66, 1.44], [0.92, 1.44], [1.48, 1.00], [2.22, 0.94], [2.32, 0.56], [2.22, 0.28]],
+        ws: [-1.26, 1.00, -0.98, 1.38, -0.66, 1.53],
+        winY: 1.19, winH: 0.36, winZ: 0.14, winLen: 1.85,
+        frontZ: -2.38, rearZ: 2.34, hlY: 0.68, roofRails: false, spoiler: false, roundHL: false
+      },
+      vw_tiguan: {
+        bodyW: 1.62, wheelR: 0.39, wheelX: 0.92, wheelZ: 1.42,
+        pts: [[-2.14, 0.34], [-2.24, 0.66], [-2.06, 1.00], [-1.24, 1.08], [-0.72, 1.64], [1.58, 1.64], [2.00, 1.32], [2.16, 0.68], [2.06, 0.34]],
+        ws: [-1.28, 1.12, -1.00, 1.54, -0.72, 1.72],
+        winY: 1.34, winH: 0.42, winZ: 0.38, winLen: 2.05,
+        frontZ: -2.26, rearZ: 2.18, hlY: 0.82, roofRails: true, spoiler: true, roundHL: false
+      },
+      vw_transporter: {
+        bodyW: 1.68, wheelR: 0.37, wheelX: 0.95, wheelZ: 1.56,
+        pts: [[-2.32, 0.32], [-2.42, 0.72], [-2.26, 1.06], [-1.72, 1.12], [-1.32, 1.94], [2.18, 1.94], [2.36, 1.60], [2.40, 0.62], [2.28, 0.32]],
+        ws: [-1.76, 1.16, -1.54, 1.68, -1.32, 2.02],
+        winY: 1.52, winH: 0.54, winZ: 0.38, winLen: 3.15,
+        frontZ: -2.44, rearZ: 2.42, hlY: 0.84, roofRails: false, spoiler: false, roundHL: false
+      },
+      vw_beetle: {
+        bodyW: 1.52, wheelR: 0.34, wheelX: 0.88, wheelZ: 1.28,
+        pts: [[-1.96, 0.28], [-2.06, 0.54], [-1.88, 0.84], [-1.26, 0.98], [-0.62, 1.50], [0.22, 1.56], [1.14, 1.38], [1.82, 0.92], [1.96, 0.52], [1.86, 0.28]],
+        ws: [-1.28, 1.02, -0.96, 1.42, -0.62, 1.58],
+        winY: 1.22, winH: 0.36, winZ: 0.14, winLen: 1.55,
+        frontZ: -2.08, rearZ: 1.98, hlY: 0.68, roofRails: false, spoiler: false, roundHL: true
+      }
+    };
+
+    const sp = specs[type] || specs.vw_golf;
+    const shape = new THREE.Shape();
+    shape.moveTo(sp.pts[0][0], sp.pts[0][1]);
+    for (let i = 1; i < sp.pts.length; i++) shape.lineTo(sp.pts[i][0], sp.pts[i][1]);
+    shape.closePath();
+
+    const bodyGeo = new THREE.ExtrudeGeometry(shape, {
+      depth: sp.bodyW,
+      bevelEnabled: true,
+      bevelThickness: 0.14,
+      bevelSize: 0.1,
+      bevelSegments: 4,
+      curveSegments: 12
+    });
+    bodyGeo.translate(0, 0, -sp.bodyW / 2);
+    bodyGeo.rotateY(-Math.PI / 2);
+    const bodyMesh = new THREE.Mesh(bodyGeo, bodyMat);
+    this.bodyMesh = bodyMesh;
+    this.bodyMat = bodyMat;
+    this.lightMat = lightMat;
+    this.tailMat = tailMat;
+    group.add(bodyMesh);
+
+    const [x0, y0, cx, cy, x1, y1] = sp.ws;
+    const ws = new THREE.Shape();
+    ws.moveTo(x0, y0);
+    ws.quadraticCurveTo(cx, cy, x1, y1);
+    ws.lineTo(x1 + 0.04, y1 - 0.05);
+    ws.quadraticCurveTo(cx + 0.05, cy - 0.05, x0 + 0.05, y0 - 0.04);
+    ws.closePath();
+    const wGeo = new THREE.ExtrudeGeometry(ws, { depth: sp.bodyW - 0.1, bevelEnabled: false, curveSegments: 12 });
+    wGeo.translate(0, 0, -(sp.bodyW - 0.1) / 2);
+    wGeo.rotateY(-Math.PI / 2);
+    group.add(new THREE.Mesh(wGeo, glassMat));
+
+    const sideX = sp.bodyW / 2 + 0.11;
+    for (const s of [-1, 1]) {
+      const win = new THREE.Mesh(new THREE.BoxGeometry(0.06, sp.winH, sp.winLen), glassMat);
+      win.position.set(s * sideX, sp.winY, sp.winZ);
+      group.add(win);
+
+      const mirror = new THREE.Mesh(new THREE.CapsuleGeometry(0.04, 0.09, 4, 8), bodyMat);
+      mirror.rotation.z = Math.PI / 2;
+      mirror.position.set(s * (sideX + 0.09), sp.winY - 0.2, x0 + 0.35);
+      group.add(mirror);
+    }
+
+    // Maska chladiče + znak VW + světla
+    const grille = new THREE.Mesh(new THREE.BoxGeometry(sp.bodyW * 0.62, 0.16, 0.06), trimMat);
+    grille.position.set(0, sp.hlY, sp.frontZ);
+    group.add(grille);
+
+    const vwBadge = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.11, 0.07, 16), chromeMat);
+    vwBadge.rotation.x = Math.PI / 2;
+    vwBadge.position.set(0, sp.hlY + 0.04, sp.frontZ - 0.02);
+    group.add(vwBadge);
+
+    for (const s of [-1, 1]) {
+      if (sp.roundHL) {
+        const hl = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.11, 0.08, 14), lightMat);
+        hl.rotation.x = Math.PI / 2;
+        hl.position.set(s * (sp.bodyW * 0.36), sp.hlY + 0.04, sp.frontZ + 0.02);
+        group.add(hl);
+      } else {
+        const hl = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.12, 0.08), lightMat);
+        hl.position.set(s * (sp.bodyW * 0.37), sp.hlY, sp.frontZ - 0.01);
+        group.add(hl);
+      }
+      const tl = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.12, 0.08), tailMat);
+      tl.position.set(s * (sp.bodyW * 0.37), sp.hlY + 0.12, sp.rearZ);
+      group.add(tl);
+    }
+
+    if (sp.roofRails) {
+      for (const s of [-1, 1]) {
+        const rail = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.06, 1.85), chromeMat);
+        rail.position.set(s * (sp.bodyW * 0.38), 1.76, 0.45);
+        group.add(rail);
+      }
+    }
+    if (sp.spoiler) {
+      const spMesh = new THREE.Mesh(new THREE.BoxGeometry(sp.bodyW * 0.85, 0.05, 0.24), trimMat);
+      spMesh.position.set(0, sp.winY + sp.winH * 0.72, sp.rearZ - 0.22);
+      group.add(spMesh);
+    }
+
+    const tireGeo = new THREE.CylinderGeometry(sp.wheelR, sp.wheelR, 0.23, 20);
+    tireGeo.rotateZ(Math.PI / 2);
+    const rimGeo = new THREE.CylinderGeometry(sp.wheelR * 0.62, sp.wheelR * 0.62, 0.25, 16);
+    rimGeo.rotateZ(Math.PI / 2);
+
+    for (const [wx, wy, wz] of [
+      [-sp.wheelX, sp.wheelR, -sp.wheelZ],
+      [sp.wheelX, sp.wheelR, -sp.wheelZ],
+      [-sp.wheelX, sp.wheelR, sp.wheelZ],
+      [sp.wheelX, sp.wheelR, sp.wheelZ]
+    ]) {
+      const wGroup = new THREE.Group();
+      wGroup.position.set(wx, wy, wz);
+      wGroup.add(new THREE.Mesh(tireGeo, tireMat));
+      wGroup.add(new THREE.Mesh(rimGeo, rimMat));
+      group.add(wGroup);
+      this.wheels.push(wGroup);
+    }
+
+    group.traverse((o) => {
+      if (o.isMesh) {
+        o.castShadow = true;
+        o.receiveShadow = true;
+      }
+    });
+
+    return group;
+  }
+
   createCarMesh(colorHex = 0xf8fafc) {
     const group = new THREE.Group();
 
@@ -414,6 +583,170 @@ export class CarEntity {
       wGroup.add(new THREE.Mesh(wheelGeo, wheelMat));
       wGroup.add(new THREE.Mesh(rimGeo, rimMat));
       wGroup.add(new THREE.Mesh(hubGeo, trimMat));
+      group.add(wGroup);
+      this.wheels.push(wGroup);
+    }
+
+    group.traverse((o) => {
+      if (o.isMesh) {
+        o.castShadow = true;
+        o.receiveShadow = true;
+      }
+    });
+
+    return group;
+  }
+
+  createVwMesh(type, colorHex = 0xf8fafc) {
+    const group = new THREE.Group();
+    const bodyMat = new THREE.MeshStandardMaterial({ color: colorHex, roughness: 0.22, metalness: 0.34 });
+    const glassMat = new THREE.MeshStandardMaterial({ color: 0x0f1b2b, roughness: 0.06, metalness: 0.85 });
+    const trimMat = new THREE.MeshStandardMaterial({ color: 0x111827, roughness: 0.7 });
+    const chromeMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.2, metalness: 0.85 });
+    const rimMat = new THREE.MeshStandardMaterial({ color: 0xcbd5e1, roughness: 0.3, metalness: 0.75 });
+    const tireMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.85 });
+    const lightMat = new THREE.MeshStandardMaterial({ color: 0xfef08a, emissive: 0xfef08a, emissiveIntensity: 0.85 });
+    const tailMat = new THREE.MeshStandardMaterial({ color: 0xef4444, emissive: 0xb91c1c, emissiveIntensity: 0.65 });
+
+    const specs = {
+      vw_golf: {
+        bodyW: 1.54, wheelR: 0.34, wheelX: 0.87, wheelZ: 1.35,
+        pts: [[-2.02, 0.28], [-2.12, 0.56], [-1.96, 0.86], [-1.18, 0.96], [-0.62, 1.44], [1.46, 1.44], [1.86, 1.16], [2.04, 0.58], [1.96, 0.28]],
+        ws: [-1.22, 1.00, -0.94, 1.38, -0.62, 1.53],
+        winY: 1.19, winH: 0.38, winZ: 0.36, winLen: 1.95,
+        frontZ: -2.14, rearZ: 2.06, hlY: 0.66, roofRails: false, spoiler: true, roundHL: false
+      },
+      vw_passat: {
+        bodyW: 1.58, wheelR: 0.35, wheelX: 0.90, wheelZ: 1.48,
+        pts: [[-2.26, 0.28], [-2.36, 0.58], [-2.16, 0.86], [-1.22, 0.96], [-0.66, 1.44], [0.92, 1.44], [1.48, 1.00], [2.22, 0.94], [2.32, 0.56], [2.22, 0.28]],
+        ws: [-1.26, 1.00, -0.98, 1.38, -0.66, 1.53],
+        winY: 1.19, winH: 0.36, winZ: 0.14, winLen: 1.85,
+        frontZ: -2.38, rearZ: 2.34, hlY: 0.68, roofRails: false, spoiler: false, roundHL: false
+      },
+      vw_tiguan: {
+        bodyW: 1.62, wheelR: 0.39, wheelX: 0.92, wheelZ: 1.42,
+        pts: [[-2.14, 0.34], [-2.24, 0.66], [-2.06, 1.00], [-1.24, 1.08], [-0.72, 1.64], [1.58, 1.64], [2.00, 1.32], [2.16, 0.68], [2.06, 0.34]],
+        ws: [-1.28, 1.12, -1.00, 1.54, -0.72, 1.72],
+        winY: 1.34, winH: 0.42, winZ: 0.38, winLen: 2.05,
+        frontZ: -2.26, rearZ: 2.18, hlY: 0.82, roofRails: true, spoiler: true, roundHL: false
+      },
+      vw_transporter: {
+        bodyW: 1.68, wheelR: 0.37, wheelX: 0.95, wheelZ: 1.56,
+        pts: [[-2.32, 0.32], [-2.42, 0.72], [-2.26, 1.06], [-1.72, 1.12], [-1.32, 1.94], [2.18, 1.94], [2.36, 1.60], [2.40, 0.62], [2.28, 0.32]],
+        ws: [-1.76, 1.16, -1.54, 1.68, -1.32, 2.02],
+        winY: 1.52, winH: 0.54, winZ: 0.38, winLen: 3.15,
+        frontZ: -2.44, rearZ: 2.42, hlY: 0.84, roofRails: false, spoiler: false, roundHL: false
+      },
+      vw_beetle: {
+        bodyW: 1.52, wheelR: 0.34, wheelX: 0.88, wheelZ: 1.28,
+        pts: [[-1.96, 0.28], [-2.06, 0.54], [-1.88, 0.84], [-1.26, 0.98], [-0.62, 1.50], [0.22, 1.56], [1.14, 1.38], [1.82, 0.92], [1.96, 0.52], [1.86, 0.28]],
+        ws: [-1.28, 1.02, -0.96, 1.42, -0.62, 1.58],
+        winY: 1.22, winH: 0.36, winZ: 0.14, winLen: 1.55,
+        frontZ: -2.08, rearZ: 1.98, hlY: 0.68, roofRails: false, spoiler: false, roundHL: true
+      }
+    };
+
+    const sp = specs[type] || specs.vw_golf;
+    const shape = new THREE.Shape();
+    shape.moveTo(sp.pts[0][0], sp.pts[0][1]);
+    for (let i = 1; i < sp.pts.length; i++) shape.lineTo(sp.pts[i][0], sp.pts[i][1]);
+    shape.closePath();
+
+    const bodyGeo = new THREE.ExtrudeGeometry(shape, {
+      depth: sp.bodyW,
+      bevelEnabled: true,
+      bevelThickness: 0.14,
+      bevelSize: 0.1,
+      bevelSegments: 4,
+      curveSegments: 12
+    });
+    bodyGeo.translate(0, 0, -sp.bodyW / 2);
+    bodyGeo.rotateY(-Math.PI / 2);
+    const bodyMesh = new THREE.Mesh(bodyGeo, bodyMat);
+    this.bodyMesh = bodyMesh;
+    this.bodyMat = bodyMat;
+    this.lightMat = lightMat;
+    this.tailMat = tailMat;
+    group.add(bodyMesh);
+
+    const [x0, y0, cx, cy, x1, y1] = sp.ws;
+    const ws = new THREE.Shape();
+    ws.moveTo(x0, y0);
+    ws.quadraticCurveTo(cx, cy, x1, y1);
+    ws.lineTo(x1 + 0.04, y1 - 0.05);
+    ws.quadraticCurveTo(cx + 0.05, cy - 0.05, x0 + 0.05, y0 - 0.04);
+    ws.closePath();
+    const wGeo = new THREE.ExtrudeGeometry(ws, { depth: sp.bodyW - 0.1, bevelEnabled: false, curveSegments: 12 });
+    wGeo.translate(0, 0, -(sp.bodyW - 0.1) / 2);
+    wGeo.rotateY(-Math.PI / 2);
+    group.add(new THREE.Mesh(wGeo, glassMat));
+
+    const sideX = sp.bodyW / 2 + 0.11;
+    for (const s of [-1, 1]) {
+      const win = new THREE.Mesh(new THREE.BoxGeometry(0.06, sp.winH, sp.winLen), glassMat);
+      win.position.set(s * sideX, sp.winY, sp.winZ);
+      group.add(win);
+
+      const mirror = new THREE.Mesh(new THREE.CapsuleGeometry(0.04, 0.09, 4, 8), bodyMat);
+      mirror.rotation.z = Math.PI / 2;
+      mirror.position.set(s * (sideX + 0.09), sp.winY - 0.2, x0 + 0.35);
+      group.add(mirror);
+    }
+
+    // Maska chladiče + znak VW + světla
+    const grille = new THREE.Mesh(new THREE.BoxGeometry(sp.bodyW * 0.62, 0.16, 0.06), trimMat);
+    grille.position.set(0, sp.hlY, sp.frontZ);
+    group.add(grille);
+
+    const vwBadge = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.11, 0.07, 16), chromeMat);
+    vwBadge.rotation.x = Math.PI / 2;
+    vwBadge.position.set(0, sp.hlY + 0.04, sp.frontZ - 0.02);
+    group.add(vwBadge);
+
+    for (const s of [-1, 1]) {
+      if (sp.roundHL) {
+        const hl = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.11, 0.08, 14), lightMat);
+        hl.rotation.x = Math.PI / 2;
+        hl.position.set(s * (sp.bodyW * 0.36), sp.hlY + 0.04, sp.frontZ + 0.02);
+        group.add(hl);
+      } else {
+        const hl = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.12, 0.08), lightMat);
+        hl.position.set(s * (sp.bodyW * 0.37), sp.hlY, sp.frontZ - 0.01);
+        group.add(hl);
+      }
+      const tl = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.12, 0.08), tailMat);
+      tl.position.set(s * (sp.bodyW * 0.37), sp.hlY + 0.12, sp.rearZ);
+      group.add(tl);
+    }
+
+    if (sp.roofRails) {
+      for (const s of [-1, 1]) {
+        const rail = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.06, 1.85), chromeMat);
+        rail.position.set(s * (sp.bodyW * 0.38), 1.76, 0.45);
+        group.add(rail);
+      }
+    }
+    if (sp.spoiler) {
+      const spMesh = new THREE.Mesh(new THREE.BoxGeometry(sp.bodyW * 0.85, 0.05, 0.24), trimMat);
+      spMesh.position.set(0, sp.winY + sp.winH * 0.72, sp.rearZ - 0.22);
+      group.add(spMesh);
+    }
+
+    const tireGeo = new THREE.CylinderGeometry(sp.wheelR, sp.wheelR, 0.23, 20);
+    tireGeo.rotateZ(Math.PI / 2);
+    const rimGeo = new THREE.CylinderGeometry(sp.wheelR * 0.62, sp.wheelR * 0.62, 0.25, 16);
+    rimGeo.rotateZ(Math.PI / 2);
+
+    for (const [wx, wy, wz] of [
+      [-sp.wheelX, sp.wheelR, -sp.wheelZ],
+      [sp.wheelX, sp.wheelR, -sp.wheelZ],
+      [-sp.wheelX, sp.wheelR, sp.wheelZ],
+      [sp.wheelX, sp.wheelR, sp.wheelZ]
+    ]) {
+      const wGroup = new THREE.Group();
+      wGroup.position.set(wx, wy, wz);
+      wGroup.add(new THREE.Mesh(tireGeo, tireMat));
+      wGroup.add(new THREE.Mesh(rimGeo, rimMat));
       group.add(wGroup);
       this.wheels.push(wGroup);
     }

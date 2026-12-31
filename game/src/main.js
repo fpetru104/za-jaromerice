@@ -10,6 +10,7 @@ import { PlayerController } from './entities/player.js';
 import { CarEntity, resolveCarCollisions } from './entities/car.js';
 import { TrafficSystem } from './entities/traffic.js';
 import { WeaponSystem } from './entities/weapons.js';
+import { AutobazarKudlacek } from './world/autobazar.js';
 
 const appEl = document.getElementById('app');
 const statusEl = document.getElementById('status-text');
@@ -148,6 +149,14 @@ parkingSlots.forEach((slot, idx) => {
 });
 let activeCar = null;
 const weaponSystem = new WeaponSystem(scene, terrain, player, cars, collisionWorld);
+const autobazar = new AutobazarKudlacek(scene, terrain, collisionWorld, cars, weaponSystem, player);
+
+const autobazarPromptEl = document.createElement('button');
+autobazarPromptEl.type = 'button';
+autobazarPromptEl.style.cssText =
+  'position:fixed;left:50%;bottom:188px;transform:translateX(-50%);z-index:45;display:none;padding:10px 18px;border-radius:12px;background:rgba(15,23,42,0.92);color:#facc15;border:1px solid rgba(250,204,21,0.55);font:600 14px/1.2 system-ui,sans-serif;cursor:pointer;';
+document.body.appendChild(autobazarPromptEl);
+autobazarPromptEl.addEventListener('click', () => autobazar.openMenu());
 
 // Stav vstupů a kamery
 const keys = new Set();
@@ -485,6 +494,7 @@ const getMapPins = () => {
   pins.push({ key: 'bankomat', label: 'Bankomat (Radnice)', x: 203.8, z: 47.2, cat: 'landmark' });
   pins.push({ key: 'strelnice', label: 'Střelnice (Obchod)', x: 332.8, z: 228.8, cat: 'landmark' });
   pins.push({ key: 'auto', label: 'Auto', x: car.position.x, z: car.position.z, cat: 'landmark' });
+  pins.push({ key: 'autobazar', label: 'Autobazar Kudláček', x: -92.0, z: 502.0, cat: 'landmark' });
   return pins;
 };
 
@@ -713,6 +723,8 @@ window.addEventListener('keydown', (e) => {
       weaponSystem.openShopMenu();
     } else if (weaponSystem.isNearTargetRange(player.position) && !activeCar && !trafficSystem?.isShuttleRiding()) {
       weaponSystem.toggleTargetMinigame();
+    } else if (autobazar.isNearInteraction(player.position) && !activeCar && !trafficSystem?.isShuttleRiding()) {
+      autobazar.openMenu();
     } else if (trafficSystem?.isNearShuttleBus(player.position) && !activeCar && !trafficSystem.isShuttleRiding()) {
       openBusMenu();
     } else if (!toggleVehicle() && !activeCar && Math.hypot(player.position.x - kostelPos.x, player.position.z - kostelPos.z) < 26) {
@@ -724,6 +736,7 @@ window.addEventListener('keydown', (e) => {
     terrain.updateGeometry();
     player.snapToTerrain();
     cars.forEach((c) => c.snapToTerrain());
+    autobazar.refreshPositions();
   }
   if (e.code === 'KeyO' && mapStats?.toggleOrtofotoRoofs) {
     mapStats.toggleOrtofotoRoofs();
@@ -734,8 +747,9 @@ window.addEventListener('keydown', (e) => {
   if (e.code === 'Escape') {
     if (mapOpen) toggleMapModal(false);
     if (busMenuOpen) closeBusMenu();
+    if (autobazar.menuOpen) autobazar.closeMenu();
     if (weaponSystem.menuOpen) weaponSystem.closeMenus();
-    else if (weaponSystem.minigameActive && !mapOpen && !busMenuOpen) weaponSystem.stopTargetMinigame();
+    else if (weaponSystem.minigameActive && !mapOpen && !busMenuOpen && !autobazar.menuOpen) weaponSystem.stopTargetMinigame();
   }
 });
 
@@ -750,7 +764,7 @@ renderer.domElement.addEventListener('click', () => {
 renderer.domElement.addEventListener('contextmenu', (e) => e.preventDefault());
 
 window.addEventListener('mousedown', (e) => {
-  if (mapOpen || busMenuOpen || weaponSystem.menuOpen) return;
+  if (mapOpen || busMenuOpen || weaponSystem.menuOpen || autobazar.menuOpen) return;
   if (e.button === 1) {
     e.preventDefault();
     middleMouseDown = true;
@@ -795,7 +809,7 @@ window.addEventListener(
       busCamDist = Math.max(12, Math.min(280, busCamDist + e.deltaY * 0.08));
       return;
     }
-    if (!mapOpen && !activeCar && !inChurchInterior && weaponSystem.hasAnyWeapon() && !e.ctrlKey) {
+    if (!mapOpen && !activeCar && !inChurchInterior && weaponSystem.hasAnyWeapon() && !e.ctrlKey && !e.shiftKey) {
       weaponSystem.cycleWeapon(e.deltaY > 0 ? 1 : -1);
       return;
     }
@@ -824,7 +838,7 @@ function toggleVehicle() {
     let nearest = null;
     let bestDist = 5.5;
     for (const c of cars) {
-      if (c.exploded) continue;
+      if (c.exploded || c.lockedForSale) continue;
       const d = player.position.distanceTo(c.position);
       if (d < bestDist) {
         bestDist = d;
@@ -837,11 +851,12 @@ function toggleVehicle() {
       activeCar = nearest;
       player.setActive(false);
       modeBadgeEl.textContent =
-        nearest.modelType === 'bus'
+        nearest.displayName ||
+        (nearest.modelType === 'bus'
           ? 'Autobus'
           : nearest.modelType === 'roomster'
             ? 'Roomster'
-            : 'VW up!';
+            : 'VW up!');
       modeBadgeEl.classList.add('driving');
       return true;
     }
@@ -1111,6 +1126,7 @@ async function init() {
   } finally {
     player.snapToTerrain();
     weaponSystem.refreshPositions();
+    autobazar.refreshPositions();
     cars.forEach((c) => c.snapToTerrain());
     setLoadingProgress(100, 'Svět připraven!');
     setTimeout(hideLoadingScreen, 250);
@@ -1232,6 +1248,19 @@ function animate() {
 
   // Kamera třetí osoby s kolizí proti stěnám budov a terénu (při timelapsu autobusu / mapy vzdálený pohled z výšky)
   const aiming = weaponSystem.isAiming && !activeCar && !isRidingBus && !isMapTrip && !inChurchInterior && weaponSystem.currentWeapon !== 'none';
+  if (!mapOpen && !busMenuOpen && !weaponSystem.menuOpen && !autobazar.menuOpen) {
+    const zoomIn = keys.has('Equal') || keys.has('NumpadAdd') || keys.has('PageUp');
+    const zoomOut = keys.has('Minus') || keys.has('NumpadSubtract') || keys.has('PageDown');
+    if (zoomIn || zoomOut) {
+      const dir = (zoomOut ? 1 : 0) - (zoomIn ? 1 : 0);
+      if (isRidingBus) {
+        busCamDist = Math.max(12, Math.min(280, busCamDist + dir * 65 * dt));
+      } else {
+        cameraDist = Math.max(4, Math.min(45, cameraDist + dir * 22 * dt));
+      }
+    }
+  }
+
   const targetFov = aiming ? 48 : (isRidingBus || isMapTrip) ? 52 : 60;
   if (Math.abs(camera.fov - targetFov) > 0.1) {
     camera.fov += (targetFov - camera.fov) * Math.min(1, dt * 12);
@@ -1323,6 +1352,14 @@ function animate() {
     }
     const nearBus = !activeCar && !busMenuOpen && trafficSystem?.isNearShuttleBus(player.position);
     busPromptEl.style.display = nearBus ? 'block' : 'none';
+
+    const nearBazar = !activeCar && !autobazar.menuOpen && !weaponSystem.menuOpen && autobazar.isNearInteraction(player.position);
+    if (nearBazar) {
+      autobazarPromptEl.textContent = autobazar.getPromptText(player.position);
+      autobazarPromptEl.style.display = 'block';
+    } else {
+      autobazarPromptEl.style.display = 'none';
+    }
 
     const nearKostel =
       !activeCar &&
