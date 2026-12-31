@@ -471,79 +471,6 @@ const teleportToWorld = (x, z, destLabel = 'Mimo Jaroměřice') => {
   startMapRoadTrip(x, z, 320, null);
 };
 
-const launchBusFromStation = (destX, destZ, destLabel) => {
-  if (!trafficSystem?.shuttleBus || trafficSystem.isShuttleRiding()) return;
-  if (trafficSystem.shuttleBus.entity?.exploded) {
-    weaponSystem.showToast('Autobus byl zničen! Nelze odjet.', 3.5);
-    return;
-  }
-
-  const waitX = -72.5;
-  const waitZ = -238.5;
-  const sb = trafficSystem.shuttleBus;
-  const waitY = terrain.getSurfaceHeight(waitX, waitZ) + 0.24;
-  sb.position.set(waitX, waitY, waitZ);
-  sb.mesh.position.copy(sb.position);
-
-  const distKm = trafficSystem.estimateShuttleDistance(destX, destZ, sb) / 1000;
-  const fare = Math.max(1, Math.round(distKm * 3));
-  if (weaponSystem.money < fare) {
-    weaponSystem.showToast(`Nemáš dost peněz na jízdenku autobusem (${fare} Kč)! Zajdi k bankomatu.`, 4.5);
-    return;
-  }
-
-  if (activeCar) {
-    activeCar.occupied = false;
-    activeCar = null;
-  }
-  weaponSystem.money -= fare;
-  weaponSystem.updateWeaponVisibility();
-  weaponSystem.showToast(`Odjezd autobusem · Jízdenka ${destLabel}: -${fare} Kč`, 4.0);
-
-  player.setActive(false);
-  player.flying = false;
-  busCamYawOffset = 0;
-  busCamPitch = 0.72;
-  busCamYaw = sb.heading ?? 0;
-  trafficSystem.startShuttleTrip(destX, destZ, destLabel, (busPos) => {
-    player.position.set(busPos.x + 2.8, busPos.y, busPos.z);
-    player.snapToTerrain();
-    player.setActive(true);
-    modeBadgeEl.textContent = 'Chůze';
-  }, sb);
-};
-
-const teleportToWorld = (x, z, destLabel = 'Mimo Jaroměřice') => {
-  if (inChurchInterior) exitChurchInterior();
-  const isCar = Boolean(activeCar);
-  const startPos = isCar ? activeCar.position : player.position;
-  const playerInCity = isInsideJaromerice(startPos.x, startPos.z);
-  const destInCity = isInsideJaromerice(x, z);
-
-  // Z obcí mimo Jaroměřice není teleport přes mapu povolen – pouze rychlý transport autobusem
-  if (!playerInCity) {
-    weaponSystem.showToast('Z obcí je možný pouze rychlý transport autobusem! Nastup do autobusu [E].', 4.5);
-    return;
-  }
-
-  // Z Jaroměřic při kliknutí mimo Jaroměřice se postava přesune k autobusovému nádraží k autobusu (nastoupení je na hráči)
-  if (!destInCity) {
-    const waitX = -70.0;
-    const waitZ = -236.0;
-    if (Math.hypot(startPos.x - waitX, startPos.z - waitZ) < 12) {
-      weaponSystem.showToast('Jsi u autobusu na nádraží. Můžeš nastoupit [E] a vybrat obec.', 4.0);
-    } else {
-      weaponSystem.showToast('Přesun k autobusu na autobusové nádraží…', 3.0);
-      startMapRoadTrip(waitX, waitZ, 380, () => {
-        weaponSystem.showToast('Jsi u autobusu na nádraží. Můžeš nastoupit [E] a vybrat obec.', 4.0);
-      });
-    }
-    return;
-  }
-
-  startMapRoadTrip(x, z, 320, null);
-};
-
 const getMapPins = () => {
   const districts = new Set(['bonov', 'ohrazenice', 'popovice', 'prilozany', 'ratiborice', 'vacenovice']);
   const villages = new Set(['blatnice', 'bohusice', 'lesunky', 'lukov', 'pristpo']);
@@ -784,6 +711,8 @@ window.addEventListener('keydown', (e) => {
       weaponSystem.openAtmMenu();
     } else if (weaponSystem.isNearShootingRange(player.position) && !activeCar && !trafficSystem?.isShuttleRiding()) {
       weaponSystem.openShopMenu();
+    } else if (weaponSystem.isNearTargetRange(player.position) && !activeCar && !trafficSystem?.isShuttleRiding()) {
+      weaponSystem.toggleTargetMinigame();
     } else if (trafficSystem?.isNearShuttleBus(player.position) && !activeCar && !trafficSystem.isShuttleRiding()) {
       openBusMenu();
     } else if (!toggleVehicle() && !activeCar && Math.hypot(player.position.x - kostelPos.x, player.position.z - kostelPos.z) < 26) {
@@ -806,6 +735,7 @@ window.addEventListener('keydown', (e) => {
     if (mapOpen) toggleMapModal(false);
     if (busMenuOpen) closeBusMenu();
     if (weaponSystem.menuOpen) weaponSystem.closeMenus();
+    else if (weaponSystem.minigameActive && !mapOpen && !busMenuOpen) weaponSystem.stopTargetMinigame();
   }
 });
 

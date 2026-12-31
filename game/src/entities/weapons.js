@@ -2,6 +2,8 @@ import * as THREE from 'three';
 
 const RANGE_X = 332.8;
 const RANGE_Z = 228.8;
+const MINIGAME_X = 338.0;
+const MINIGAME_Z = 244.0;
 const ATM_X = 203.8;
 const ATM_Z = 47.2;
 
@@ -62,8 +64,15 @@ export class WeaponSystem {
     this.recoilTimer = 0;
     this.effects = [];
     this.menuOpen = false;
+    this.minigameActive = false;
+    this.minigameEarned = 0;
+    this.minigameHits = 0;
+    this.savedLoadout = null;
+    this.minigameTime = 0;
+    this.targets = [];
 
     this.rangePos = new THREE.Vector3(RANGE_X, 0, RANGE_Z);
+    this.minigamePos = new THREE.Vector3(MINIGAME_X, 0, MINIGAME_Z);
     this.atmPos = new THREE.Vector3(ATM_X, 0, ATM_Z);
 
     this.raycaster = new THREE.Raycaster();
@@ -71,6 +80,7 @@ export class WeaponSystem {
 
     this.buildHandModels();
     this.buildRangeStand();
+    this.buildTargetRange();
     this.buildAtmModel();
     this.buildHud();
     this.refreshPositions();
@@ -215,6 +225,133 @@ export class WeaponSystem {
     this.scene.add(this.rangeGroup);
   }
 
+  buildTargetRange() {
+    this.minigameStandGroup = new THREE.Group();
+
+    const ring = new THREE.Mesh(
+      new THREE.RingGeometry(1.75, 2.15, 28).rotateX(-Math.PI / 2),
+      new THREE.MeshBasicMaterial({ color: 0x22c55e, transparent: true, opacity: 0.72, side: THREE.DoubleSide })
+    );
+    ring.position.y = 0.08;
+    this.minigameStandGroup.add(ring);
+
+    const standMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.5, metalness: 0.4 });
+    const post = new THREE.Mesh(new THREE.BoxGeometry(0.2, 1.8, 0.2), standMat);
+    post.position.y = 0.9;
+    post.castShadow = true;
+    this.minigameStandGroup.add(post);
+
+    const c = document.createElement('canvas');
+    c.width = 256;
+    c.height = 128;
+    const ctx = c.getContext('2d');
+    ctx.fillStyle = '#052e16';
+    ctx.fillRect(0, 0, 256, 128);
+    ctx.strokeStyle = '#4ade80';
+    ctx.lineWidth = 6;
+    ctx.strokeRect(4, 4, 248, 120);
+    ctx.fillStyle = '#4ade80';
+    ctx.font = 'bold 26px system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('TERČOVÁ STŘELBA', 128, 52);
+    ctx.fillStyle = '#f8fafc';
+    ctx.font = '600 18px system-ui, sans-serif';
+    ctx.fillText('Zdarma · Výdělek [E]', 128, 90);
+    const tex = new THREE.CanvasTexture(c);
+    tex.colorSpace = THREE.SRGBColorSpace;
+
+    const signMat = new THREE.MeshStandardMaterial({
+      map: tex,
+      emissive: 0xffffff,
+      emissiveMap: tex,
+      emissiveIntensity: 0.25
+    });
+    const sign = new THREE.Mesh(new THREE.BoxGeometry(1.9, 0.9, 0.14), signMat);
+    sign.position.y = 2.05;
+    this.minigameStandGroup.add(sign);
+    this.scene.add(this.minigameStandGroup);
+
+    // Střelecký pult (čára palby)
+    this.benchGroup = new THREE.Group();
+    const woodMat = new THREE.MeshStandardMaterial({ color: 0x78350f, roughness: 0.8 });
+    const topPlank = new THREE.Mesh(new THREE.BoxGeometry(20, 0.12, 0.7), woodMat);
+    topPlank.position.set(347, 0.92, 246.2);
+    topPlank.castShadow = true;
+    topPlank.receiveShadow = true;
+    this.benchGroup.add(topPlank);
+    for (const bx of [337.5, 347, 356.5]) {
+      const leg = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.92, 0.2), woodMat);
+      leg.position.set(bx, 0.46, 246.2);
+      leg.castShadow = true;
+      this.benchGroup.add(leg);
+    }
+    this.scene.add(this.benchGroup);
+
+    // Textura terče
+    const tc = document.createElement('canvas');
+    tc.width = 256;
+    tc.height = 256;
+    const tctx = tc.getContext('2d');
+    tctx.fillStyle = '#f8fafc';
+    tctx.fillRect(0, 0, 256, 256);
+    const rings = [
+      { r: 118, col: '#0f172a' },
+      { r: 92, col: '#f8fafc' },
+      { r: 66, col: '#dc2626' },
+      { r: 40, col: '#f8fafc' },
+      { r: 18, col: '#facc15' }
+    ];
+    for (const rg of rings) {
+      tctx.beginPath();
+      tctx.arc(128, 128, rg.r, 0, Math.PI * 2);
+      tctx.fillStyle = rg.col;
+      tctx.fill();
+    }
+    const targetTex = new THREE.CanvasTexture(tc);
+    targetTex.colorSpace = THREE.SRGBColorSpace;
+    const targetMat = new THREE.MeshStandardMaterial({ map: targetTex, roughness: 0.55 });
+
+    const specs = [
+      { x: 339.5, z: 253.0, amp: 0, speed: 0, phase: 0, reward: 25 },
+      { x: 351.5, z: 255.0, amp: 0, speed: 0, phase: 0, reward: 30 },
+      { x: 345.0, z: 259.0, amp: 3.2, speed: 1.4, phase: 0.4, reward: 45 },
+      { x: 339.5, z: 263.5, amp: 3.8, speed: 1.9, phase: 1.8, reward: 60 },
+      { x: 352.5, z: 267.5, amp: 4.4, speed: 2.3, phase: 3.1, reward: 75 }
+    ];
+
+    for (const sp of specs) {
+      const group = new THREE.Group();
+      const tPost = new THREE.Mesh(new THREE.BoxGeometry(0.14, 1.35, 0.14), woodMat);
+      tPost.position.y = 0.675;
+      tPost.castShadow = true;
+      group.add(tPost);
+
+      const pivot = new THREE.Group();
+      pivot.position.y = 1.35;
+      const board = new THREE.Mesh(new THREE.BoxGeometry(1.15, 1.15, 0.08), targetMat);
+      board.position.y = 0.35;
+      board.castShadow = true;
+      pivot.add(board);
+      group.add(pivot);
+
+      this.scene.add(group);
+      const tEntity = {
+        group,
+        pivot,
+        board,
+        baseX: sp.x,
+        baseZ: sp.z,
+        amp: sp.amp,
+        speed: sp.speed,
+        phase: sp.phase,
+        reward: sp.reward,
+        hitCooldown: 0
+      };
+      board.userData.targetEntity = tEntity;
+      this.targets.push(tEntity);
+    }
+  }
+
   buildAtmModel() {
     this.atmGroup = new THREE.Group();
     this.atmGroup.rotation.y = Math.PI - 0.15;
@@ -289,6 +426,19 @@ export class WeaponSystem {
     const ry = this.terrain.getSurfaceHeight(RANGE_X, RANGE_Z);
     this.rangePos.set(RANGE_X, ry, RANGE_Z);
     if (this.rangeGroup) this.rangeGroup.position.copy(this.rangePos);
+
+    const my = this.terrain.getSurfaceHeight(MINIGAME_X, MINIGAME_Z);
+    this.minigamePos.set(MINIGAME_X, my, MINIGAME_Z);
+    if (this.minigameStandGroup) this.minigameStandGroup.position.copy(this.minigamePos);
+
+    if (this.benchGroup) {
+      const by = this.terrain.getSurfaceHeight(347, 246.2);
+      this.benchGroup.position.y = by;
+    }
+    for (const t of this.targets) {
+      const ty = this.terrain.getSurfaceHeight(t.baseX, t.baseZ);
+      t.group.position.set(t.baseX, ty, t.baseZ);
+    }
 
     const ay = this.terrain.getSurfaceHeight(ATM_X, ATM_Z);
     this.atmPos.set(ATM_X, ay, ATM_Z);
@@ -375,6 +525,7 @@ export class WeaponSystem {
     this.promptEl.addEventListener('click', () => {
       if (this.isNearAtm(this.player.position)) this.openAtmMenu();
       else if (this.isNearShootingRange(this.player.position)) this.openShopMenu();
+      else if (this.isNearTargetRange(this.player.position)) this.toggleTargetMinigame();
     });
 
     this.modalEl = document.createElement('div');
@@ -401,12 +552,59 @@ export class WeaponSystem {
     return this.player.active && Math.hypot(pos.x - this.rangePos.x, pos.z - this.rangePos.z) < 4.8;
   }
 
+  isNearTargetRange(pos) {
+    if (!this.player.active) return false;
+    if (Math.hypot(pos.x - this.minigamePos.x, pos.z - this.minigamePos.z) < 4.8) return true;
+    return this.minigameActive && pos.x >= 334 && pos.x <= 360 && pos.z >= 241 && pos.z <= 248.5;
+  }
+
+  startTargetMinigame() {
+    if (this.minigameActive || !this.player.active) return;
+    this.savedLoadout = {
+      weapons: [...this.weapons],
+      selectedIdx: this.selectedIdx
+    };
+    this.minigameActive = true;
+    this.minigameEarned = 0;
+    this.minigameHits = 0;
+    this.weapons = ['none', 'pistol'];
+    this.selectedIdx = 1;
+    this.isAiming = false;
+    this.isFiring = false;
+    this.updateWeaponVisibility();
+    this.showToast('Zkušební střelba spuštěna! Náboje jsou zdarma – zasahuj terče a vydělávej peníze.', 4.5);
+  }
+
+  stopTargetMinigame(reason = '') {
+    if (!this.minigameActive) return;
+    this.minigameActive = false;
+    this.isAiming = false;
+    this.isFiring = false;
+    if (this.savedLoadout) {
+      this.weapons = this.savedLoadout.weapons;
+      this.selectedIdx = Math.min(this.savedLoadout.selectedIdx, this.weapons.length - 1);
+      this.savedLoadout = null;
+    } else {
+      this.weapons = ['none'];
+      this.selectedIdx = 0;
+    }
+    this.updateWeaponVisibility();
+    const suffix = reason ? ` (${reason})` : '';
+    this.showToast(`Zkušební střelba ukončena${suffix}. Vyděláno: ${this.formatKc(this.minigameEarned)}`, 4.0);
+  }
+
+  toggleTargetMinigame() {
+    if (this.minigameActive) this.stopTargetMinigame();
+    else this.startTargetMinigame();
+  }
+
   closeMenus() {
     this.menuOpen = false;
     if (this.modalEl) this.modalEl.style.display = 'none';
   }
 
   openAtmMenu() {
+    if (this.minigameActive) this.stopTargetMinigame();
     document.exitPointerLock?.();
     this.isAiming = false;
     this.isFiring = false;
@@ -484,6 +682,7 @@ export class WeaponSystem {
   }
 
   openShopMenu() {
+    if (this.minigameActive) this.stopTargetMinigame();
     document.exitPointerLock?.();
     this.isAiming = false;
     this.isFiring = false;
@@ -632,7 +831,10 @@ export class WeaponSystem {
       this.moneyEl.textContent = this.formatKc(this.money);
     }
     if (this.badgeEl) {
-      if (this.hasAnyWeapon() && this.player.active) {
+      if (this.minigameActive && this.player.active) {
+        this.badgeEl.style.display = 'block';
+        this.badgeEl.textContent = `Zkušební pistole · Náboje zdarma (∞) · Výdělek: ${this.formatKc(this.minigameEarned)}`;
+      } else if (this.hasAnyWeapon() && this.player.active) {
         this.badgeEl.style.display = 'block';
         const def = WEAPON_DEFS[wId];
         this.badgeEl.textContent = def ? `${def.name} · ${this.ammo} nábojů` : `Holé ruce · ${this.ammo} nábojů`;
@@ -671,13 +873,15 @@ export class WeaponSystem {
     const def = WEAPON_DEFS[this.currentWeapon];
     if (!def || !this.player.active || this.menuOpen || this.cooldown > 0) return;
 
-    if (this.ammo <= 0) {
-      this.cooldown = 0.35;
-      this.showToast('Došly náboje! Kup si univerzální náboje na Střelnici.', 2.5);
-      return;
+    if (!this.minigameActive) {
+      if (this.ammo <= 0) {
+        this.cooldown = 0.35;
+        this.showToast('Došly náboje! Kup si univerzální náboje na Střelnici.', 2.5);
+        return;
+      }
+      this.ammo -= 1;
     }
 
-    this.ammo -= 1;
     this.cooldown = def.cooldown;
     this.recoilTimer = Math.min(0.16, def.cooldown * 0.85);
 
@@ -689,9 +893,14 @@ export class WeaponSystem {
     this.muzzleFlash.visible = true;
 
     const carMeshes = [];
-    for (const c of this.cars) {
-      if (c.mesh && !c.occupied) carMeshes.push(c.mesh);
+    if (!this.minigameActive) {
+      for (const c of this.cars) {
+        if (c.mesh && !c.occupied) carMeshes.push(c.mesh);
+      }
     }
+    const targetMeshes = this.minigameActive
+      ? this.targets.filter((t) => t.hitCooldown <= 0).map((t) => t.board)
+      : [];
 
     for (let p = 0; p < def.pellets; p++) {
       const aimX = (Math.random() - 0.5) * def.spread * 2;
@@ -699,9 +908,32 @@ export class WeaponSystem {
       this.raycaster.setFromCamera(new THREE.Vector2(aimX, aimY), camera);
       this.raycaster.far = 160;
 
-      const carHits = this.raycaster.intersectObjects(carMeshes, true);
       const endPos = new THREE.Vector3();
       this.raycaster.ray.at(120, endPos);
+
+      if (this.minigameActive && targetMeshes.length > 0) {
+        const tHits = this.raycaster.intersectObjects(targetMeshes, false);
+        if (tHits.length > 0) {
+          endPos.copy(tHits[0].point);
+          const tEnt = tHits[0].object.userData?.targetEntity;
+          if (tEnt && tEnt.hitCooldown <= 0) {
+            const centerWorld = new THREE.Vector3();
+            tEnt.board.getWorldPosition(centerWorld);
+            const bullseye = tHits[0].point.distanceTo(centerWorld) < 0.22;
+            const reward = bullseye ? tEnt.reward * 2 : tEnt.reward;
+            this.money += reward;
+            this.minigameEarned += reward;
+            this.minigameHits += 1;
+            tEnt.hitCooldown = 0.75;
+            this.spawnImpactSpark(endPos, true);
+            this.showToast(`+${this.formatKc(reward)}${bullseye ? ' (STŘED!)' : ''}`, 1.8);
+            this.spawnTracer(muzzlePos, endPos);
+            continue;
+          }
+        }
+      }
+
+      const carHits = carMeshes.length > 0 ? this.raycaster.intersectObjects(carMeshes, true) : [];
       let hitCar = null;
 
       if (carHits.length > 0) {
@@ -746,6 +978,30 @@ export class WeaponSystem {
       }
     }
 
+    // Animace terčů a kontrola opuštění zóny minihry
+    this.minigameTime += dt;
+    for (const t of this.targets) {
+      if (t.amp > 0) {
+        const nx = t.baseX + Math.sin(this.minigameTime * t.speed + t.phase) * t.amp;
+        t.group.position.x = nx;
+        t.group.position.y = this.terrain.getSurfaceHeight(nx, t.baseZ);
+      }
+      if (t.hitCooldown > 0) {
+        t.hitCooldown = Math.max(0, t.hitCooldown - dt);
+        t.pivot.rotation.x = THREE.MathUtils.lerp(t.pivot.rotation.x, Math.PI * 0.45, Math.min(1, dt * 18));
+      } else {
+        t.pivot.rotation.x = THREE.MathUtils.lerp(t.pivot.rotation.x, 0, Math.min(1, dt * 14));
+      }
+    }
+
+    if (this.minigameActive) {
+      const p = this.player.position;
+      const inZone = this.player.active && p.x >= 330 && p.x <= 364 && p.z >= 238 && p.z <= 252;
+      if (!inZone) {
+        this.stopTargetMinigame('opuštěna střelnice');
+      }
+    }
+
     // Zobrazení výzvy [E] u bankomatu nebo Střelnice
     if (this.promptEl) {
       if (!this.menuOpen && this.isNearAtm(this.player.position)) {
@@ -753,6 +1009,11 @@ export class WeaponSystem {
         this.promptEl.style.display = 'block';
       } else if (!this.menuOpen && this.isNearShootingRange(this.player.position)) {
         this.promptEl.textContent = 'Otevřít obchod Střelnice [E]';
+        this.promptEl.style.display = 'block';
+      } else if (!this.menuOpen && this.isNearTargetRange(this.player.position)) {
+        this.promptEl.textContent = this.minigameActive
+          ? 'Ukončit zkušební střelbu [E]'
+          : 'Spustit zkušební střelbu na terče [E]';
         this.promptEl.style.display = 'block';
       } else {
         this.promptEl.style.display = 'none';
