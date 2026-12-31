@@ -51,7 +51,7 @@ export class CarEntity {
         ? this.createBusMesh(this.stripeColor)
         : this.modelType === 'roomster'
           ? this.createRoomsterMesh(this.bodyColor)
-          : ['vw_golf', 'vw_passat', 'vw_tiguan', 'vw_transporter', 'vw_beetle'].includes(this.modelType)
+          : ['vw_golf', 'vw_passat', 'vw_tiguan', 'vw_transporter', 'vw_beetle', 'skoda_fabia', 'skoda_octavia', 'skoda_kodiaq'].includes(this.modelType)
             ? this.createVwMesh(this.modelType, this.bodyColor)
             : this.createCarMesh(this.bodyColor);
     this.mesh.userData.carEntity = this;
@@ -297,6 +297,27 @@ export class CarEntity {
         ws: [-1.28, 1.02, -0.96, 1.42, -0.62, 1.58],
         winY: 1.22, winH: 0.36, winZ: 0.14, winLen: 1.55,
         frontZ: -2.08, rearZ: 1.98, hlY: 0.68, roofRails: false, spoiler: false, roundHL: true
+      },
+      skoda_fabia: {
+        bodyW: 1.50, wheelR: 0.33, wheelX: 0.85, wheelZ: 1.30,
+        pts: [[-1.95, 0.27], [-2.05, 0.54], [-1.88, 0.84], [-1.14, 0.95], [-0.58, 1.42], [1.38, 1.42], [1.78, 1.12], [1.95, 0.56], [1.88, 0.27]],
+        ws: [-1.18, 0.99, -0.90, 1.36, -0.58, 1.51],
+        winY: 1.17, winH: 0.37, winZ: 0.32, winLen: 1.85,
+        frontZ: -2.07, rearZ: 1.97, hlY: 0.65, roofRails: false, spoiler: true, roundHL: false
+      },
+      skoda_octavia: {
+        bodyW: 1.58, wheelR: 0.35, wheelX: 0.90, wheelZ: 1.44,
+        pts: [[-2.20, 0.28], [-2.30, 0.56], [-2.10, 0.86], [-1.18, 0.96], [-0.62, 1.43], [0.98, 1.43], [1.58, 1.04], [2.16, 0.94], [2.26, 0.56], [2.16, 0.28]],
+        ws: [-1.22, 1.00, -0.94, 1.37, -0.62, 1.52],
+        winY: 1.18, winH: 0.36, winZ: 0.16, winLen: 1.82,
+        frontZ: -2.32, rearZ: 2.28, hlY: 0.67, roofRails: false, spoiler: false, roundHL: false
+      },
+      skoda_kodiaq: {
+        bodyW: 1.66, wheelR: 0.40, wheelX: 0.94, wheelZ: 1.48,
+        pts: [[-2.22, 0.35], [-2.32, 0.68], [-2.12, 1.02], [-1.26, 1.10], [-0.72, 1.68], [1.66, 1.68], [2.08, 1.34], [2.24, 0.68], [2.14, 0.35]],
+        ws: [-1.30, 1.14, -1.02, 1.58, -0.72, 1.76],
+        winY: 1.37, winH: 0.42, winZ: 0.40, winLen: 2.15,
+        frontZ: -2.34, rearZ: 2.26, hlY: 0.84, roofRails: true, spoiler: true, roundHL: false
       }
     };
 
@@ -643,6 +664,27 @@ export class CarEntity {
         ws: [-1.28, 1.02, -0.96, 1.42, -0.62, 1.58],
         winY: 1.22, winH: 0.36, winZ: 0.14, winLen: 1.55,
         frontZ: -2.08, rearZ: 1.98, hlY: 0.68, roofRails: false, spoiler: false, roundHL: true
+      },
+      skoda_fabia: {
+        bodyW: 1.50, wheelR: 0.33, wheelX: 0.85, wheelZ: 1.30,
+        pts: [[-1.95, 0.27], [-2.05, 0.54], [-1.88, 0.84], [-1.14, 0.95], [-0.58, 1.42], [1.38, 1.42], [1.78, 1.12], [1.95, 0.56], [1.88, 0.27]],
+        ws: [-1.18, 0.99, -0.90, 1.36, -0.58, 1.51],
+        winY: 1.17, winH: 0.37, winZ: 0.32, winLen: 1.85,
+        frontZ: -2.07, rearZ: 1.97, hlY: 0.65, roofRails: false, spoiler: true, roundHL: false
+      },
+      skoda_octavia: {
+        bodyW: 1.58, wheelR: 0.35, wheelX: 0.90, wheelZ: 1.44,
+        pts: [[-2.20, 0.28], [-2.30, 0.56], [-2.10, 0.86], [-1.18, 0.96], [-0.62, 1.43], [0.98, 1.43], [1.58, 1.04], [2.16, 0.94], [2.26, 0.56], [2.16, 0.28]],
+        ws: [-1.22, 1.00, -0.94, 1.37, -0.62, 1.52],
+        winY: 1.18, winH: 0.36, winZ: 0.16, winLen: 1.82,
+        frontZ: -2.32, rearZ: 2.28, hlY: 0.67, roofRails: false, spoiler: false, roundHL: false
+      },
+      skoda_kodiaq: {
+        bodyW: 1.66, wheelR: 0.40, wheelX: 0.94, wheelZ: 1.48,
+        pts: [[-2.22, 0.35], [-2.32, 0.68], [-2.12, 1.02], [-1.26, 1.10], [-0.72, 1.68], [1.66, 1.68], [2.08, 1.34], [2.24, 0.68], [2.14, 0.35]],
+        ws: [-1.30, 1.14, -1.02, 1.58, -0.72, 1.76],
+        winY: 1.37, winH: 0.42, winZ: 0.40, winLen: 2.15,
+        frontZ: -2.34, rearZ: 2.26, hlY: 0.84, roofRails: true, spoiler: true, roundHL: false
       }
     };
 

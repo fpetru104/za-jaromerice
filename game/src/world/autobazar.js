@@ -16,16 +16,22 @@ const KIOSK_X = -78.8;
 const KIOSK_Z = 517.2;
 
 const VW_CATALOG = [
-  { model: 'up', name: 'VW up! 1.0 MPI', colorName: 'Bílá', color: 0xf8fafc, price: 4500, x: -101.0, z: 494.5, heading: 0 },
-  { model: 'up', name: 'VW up! GTI', colorName: 'Červená', color: 0xdc2626, price: 6500, x: -95.5, z: 494.5, heading: 0 },
+  { model: 'up', name: 'VW up! 1.0 MPI', colorName: 'Bílá', color: 0xf8fafc, price: 4500, x: -101.5, z: 494.5, heading: 0 },
+  { model: 'skoda_fabia', name: 'Škoda Fabia IV', colorName: 'Modrá', color: 0x0284c7, price: 6200, x: -96.0, z: 494.5, heading: 0 },
   { model: 'vw_beetle', name: 'VW Brouk (Beetle)', colorName: 'Žlutá', color: 0xfacc15, price: 8500, x: -81.5, z: 494.5, heading: 0 },
-  { model: 'vw_golf', name: 'VW Golf VIII', colorName: 'Modrá', color: 0x2563eb, price: 11000, x: -75.5, z: 494.5, heading: 0 },
-  { model: 'vw_golf', name: 'VW Golf GTI', colorName: 'Černá', color: 0x111827, price: 14500, x: -107.0, z: 504.5, heading: 0 },
-  { model: 'vw_passat', name: 'VW Passat B8', colorName: 'Stříbrná', color: 0xcbd5e1, price: 16000, x: -100.5, z: 504.5, heading: 0 },
-  { model: 'vw_passat', name: 'VW Passat R-Line', colorName: 'Tmavě modrá', color: 0x1e3a8a, price: 18500, x: -94.0, z: 504.5, heading: 0 },
-  { model: 'vw_tiguan', name: 'VW Tiguan 2.0 TDI', colorName: 'Zelená', color: 0x15803d, price: 22000, x: -81.5, z: 504.5, heading: 0 },
+  { model: 'vw_golf', name: 'VW Golf VIII', colorName: 'Červená', color: 0xdc2626, price: 11000, x: -75.5, z: 494.5, heading: 0 },
+  { model: 'roomster', name: 'Škoda Roomster', colorName: 'Stříbrná', color: 0xcbd5e1, price: 7500, x: -108.5, z: 504.5, heading: 0 },
+  { model: 'vw_golf', name: 'VW Golf GTI', colorName: 'Černá', color: 0x111827, price: 14500, x: -102.5, z: 504.5, heading: 0 },
+  { model: 'skoda_octavia', name: 'Škoda Octavia RS', colorName: 'Zelená RS', color: 0x16a34a, price: 15500, x: -96.5, z: 504.5, heading: 0 },
+  { model: 'vw_passat', name: 'VW Passat B8', colorName: 'Šedá', color: 0x64748b, price: 16500, x: -81.5, z: 504.5, heading: 0 },
   { model: 'vw_tiguan', name: 'VW Tiguan R-Line', colorName: 'Oranžová', color: 0xea580c, price: 26000, x: -75.5, z: 504.5, heading: 0 },
-  { model: 'vw_transporter', name: 'VW Transporter T6', colorName: 'Bílá', color: 0xf1f5f9, price: 29000, x: -104.0, z: 515.5, heading: -Math.PI * 0.5 }
+  { model: 'up', name: 'VW up! GTI', colorName: 'Červená', color: 0xb91c1c, price: 6500, x: -112.5, z: 515.0, heading: 0 },
+  { model: 'skoda_octavia', name: 'Škoda Octavia 2.0 TDI', colorName: 'Bílá', color: 0xf8fafc, price: 17000, x: -106.5, z: 515.0, heading: 0 },
+  { model: 'vw_passat', name: 'VW Passat R-Line', colorName: 'Tmavě modrá', color: 0x1e3a8a, price: 18500, x: -100.5, z: 515.0, heading: 0 },
+  { model: 'vw_tiguan', name: 'VW Tiguan 2.0 TDI', colorName: 'Zelená', color: 0x15803d, price: 22000, x: -94.5, z: 515.0, heading: 0 },
+  { model: 'skoda_kodiaq', name: 'Škoda Kodiaq 4x4', colorName: 'Černá', color: 0x0f172a, price: 27500, x: -114.5, z: 526.0, heading: 0 },
+  { model: 'skoda_kodiaq', name: 'Škoda Kodiaq RS', colorName: 'Červená', color: 0xdc2626, price: 31000, x: -107.0, z: 526.0, heading: 0 },
+  { model: 'vw_transporter', name: 'VW Transporter T6', colorName: 'Bílá', color: 0xf1f5f9, price: 29000, x: -98.5, z: 526.0, heading: 0 }
 ];
 
 function pointInPoly(x, z, poly) {
@@ -430,7 +436,7 @@ export class AutobazarKudlacek {
         'width:min(540px,95vw);max-height:86vh;overflow-y:auto;background:#0f172a;color:#f8fafc;border:1px solid rgba(250,204,21,0.45);border-radius:16px;padding:18px;font-family:system-ui,sans-serif;box-shadow:0 20px 50px rgba(0,0,0,0.65);';
 
       const title = document.createElement('div');
-      title.textContent = 'Autobazar Kudláček · Vozy Volkswagen';
+      title.textContent = 'Autobazar Kudláček · Vozy VW & Škoda';
       title.style.cssText = 'font-size:17px;font-weight:800;color:#facc15;margin-bottom:4px;';
       card.appendChild(title);
 

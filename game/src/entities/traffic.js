@@ -35,7 +35,8 @@ export class TrafficSystem {
       for (let i = 0; i < count; i++) {
         const pathIdx = Math.floor((i * 13 + 3) % this.roadPaths.length);
         const path = this.roadPaths[pathIdx];
-        const model = i % 2 === 0 ? 'up' : 'roomster';
+        const TRAFFIC_MODELS = ['up', 'roomster', 'vw_golf', 'vw_passat', 'vw_tiguan', 'vw_transporter', 'vw_beetle', 'skoda_fabia', 'skoda_octavia', 'skoda_kodiaq'];
+        const model = TRAFFIC_MODELS[i % TRAFFIC_MODELS.length];
         const color = TRAFFIC_COLORS[i % TRAFFIC_COLORS.length];
 
         const entity = new CarEntity(scene, terrain, collisionWorld, { model, color });

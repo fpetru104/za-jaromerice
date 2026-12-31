@@ -135,11 +135,11 @@ const parkingSlots = [
   { x: 205.8, z: 18.5, h: Math.PI / 2 },
   { x: 205.8, z: 24.0, h: Math.PI / 2 }
 ];
+const WORLD_CAR_MODELS = ['up', 'roomster', 'vw_golf', 'vw_passat', 'vw_tiguan', 'vw_beetle', 'vw_transporter', 'skoda_fabia', 'skoda_octavia', 'skoda_kodiaq'];
 parkingSlots.forEach((slot, idx) => {
-  const isRoomster = idx % 3 === 1;
   const color = PARKING_COLORS[idx % PARKING_COLORS.length];
   const parkedCar = new CarEntity(scene, terrain, collisionWorld, {
-    model: isRoomster ? 'roomster' : 'up',
+    model: WORLD_CAR_MODELS[idx % WORLD_CAR_MODELS.length],
     color,
     x: slot.x,
     z: slot.z,
@@ -850,13 +850,20 @@ function toggleVehicle() {
       nearest.takenByPlayer = true;
       activeCar = nearest;
       player.setActive(false);
-      modeBadgeEl.textContent =
-        nearest.displayName ||
-        (nearest.modelType === 'bus'
-          ? 'Autobus'
-          : nearest.modelType === 'roomster'
-            ? 'Roomster'
-            : 'VW up!');
+      const MODEL_LABELS = {
+        bus: 'Autobus',
+        roomster: 'Roomster',
+        vw_golf: 'VW Golf',
+        vw_passat: 'VW Passat',
+        vw_tiguan: 'VW Tiguan',
+        vw_transporter: 'VW Transporter',
+        vw_beetle: 'VW Brouk',
+        skoda_fabia: 'Škoda Fabia',
+        skoda_octavia: 'Škoda Octavia',
+        skoda_kodiaq: 'Škoda Kodiaq',
+        up: 'VW up!'
+      };
+      modeBadgeEl.textContent = nearest.displayName || MODEL_LABELS[nearest.modelType] || 'VW up!';
       modeBadgeEl.classList.add('driving');
       return true;
     }
@@ -1096,7 +1103,7 @@ async function init() {
       busParking.slots.forEach((slot, idx) => {
         if (idx % 3 === 1) return; // pár míst volných
         const parked = new CarEntity(scene, terrain, collisionWorld, {
-          model: idx % 2 === 0 ? 'up' : 'roomster',
+          model: WORLD_CAR_MODELS[idx % WORLD_CAR_MODELS.length],
           color: pColors[idx % pColors.length],
           x: slot.x,
           z: slot.z,
