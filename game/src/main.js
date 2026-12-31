@@ -211,6 +211,7 @@ let mapStats = null;
 let trafficSystem = null;
 let mapOpen = false;
 let busMenuOpen = false;
+let mapTrip = null;
 let lastSpacePress = 0;
 
 // Modální okno výběru okolní obce pro čekající autobus na autobusovém nádraží
@@ -337,14 +338,57 @@ const mapView = { cx: 40, cz: 30, scale: 0.42 }; // px per meter
 
 const teleportToWorld = (x, z) => {
   if (inChurchInterior) exitChurchInterior();
-  if (activeCar) {
-    activeCar.position.set(x, 0, z);
-    activeCar.speed = 0;
-    activeCar.snapToTerrain();
-  } else {
-    player.position.set(x, 0, z);
-    player.snapToTerrain();
+  const isCar = Boolean(activeCar);
+  const startPos = isCar ? activeCar.position : player.position;
+  let route = mapStats?.findRoadPath ? mapStats.findRoadPath(startPos.x, startPos.z, x, z) : [];
+  if (!route || route.length === 0) {
+    route = [{ x: startPos.x, z: startPos.z }];
+  } else if (Math.hypot(route[0].x - startPos.x, route[0].z - startPos.z) > 2.0) {
+    route.unshift({ x: startPos.x, z: startPos.z });
   }
+  const last = route[route.length - 1];
+  if (Math.hypot(last.x - x, last.z - z) > 2.5) {
+    route.push({ x, z });
+  }
+  if (route.length < 2) return;
+
+  const cumDist = [0];
+  let totalDist = 0;
+  for (let i = 1; i < route.length; i++) {
+    totalDist += Math.hypot(route[i].x - route[i - 1].x, route[i].z - route[i - 1].z);
+    cumDist.push(totalDist);
+  }
+  if (totalDist < 3) {
+    if (isCar) {
+      activeCar.position.set(x, 0, z);
+      activeCar.snapToTerrain();
+    } else {
+      player.position.set(x, 0, z);
+      player.snapToTerrain();
+    }
+    return;
+  }
+
+  const dx0 = route[1].x - route[0].x;
+  const dz0 = route[1].z - route[0].z;
+  const initHeading = Math.atan2(-dx0, -dz0);
+  busCamYaw = initHeading;
+  if (isCar) activeCar.speed = 0;
+  else {
+    player.flying = false;
+    player.velocityY = 0;
+  }
+
+  mapTrip = {
+    routePts: route,
+    cumDist,
+    totalDist,
+    time: 0,
+    duration: Math.max(2.2, Math.min(9.0, totalDist / 320)),
+    isCar,
+    heading: initHeading,
+    speed: 0
+  };
 };
 
 const getMapPins = () => {
@@ -995,7 +1039,68 @@ function animate() {
   requestAnimationFrame(animate);
   const dt = Math.min(0.05, clock.getDelta());
 
-  const playerSpeed = player.update(dt, keys, cameraYaw);
+  let playerSpeed = 0;
+  if (mapTrip) {
+    mapTrip.time += dt;
+    const rawT = Math.min(1, mapTrip.time / mapTrip.duration);
+    const smoothT = rawT * rawT * (3 - 2 * rawT);
+    const targetDist = smoothT * mapTrip.totalDist;
+
+    let seg = 0;
+    while (seg < mapTrip.cumDist.length - 2 && mapTrip.cumDist[seg + 1] < targetDist) seg++;
+    const d0 = mapTrip.cumDist[seg];
+    const d1 = mapTrip.cumDist[seg + 1];
+    const segLen = Math.max(0.01, d1 - d0);
+    const localT = Math.max(0, Math.min(1, (targetDist - d0) / segLen));
+
+    const p0 = mapTrip.routePts[seg];
+    const p1 = mapTrip.routePts[seg + 1];
+    const dx = p1.x - p0.x;
+    const dz = p1.z - p0.z;
+    const ux = dx / segLen;
+    const uz = dz / segLen;
+
+    const laneOff = mapTrip.isCar ? 1.5 : 0;
+    const nx = p0.x + dx * localT - uz * laneOff;
+    const nz = p0.z + dz * localT + ux * laneOff;
+    const ny = terrain.getSurfaceHeight(nx, nz) + (mapTrip.isCar ? 0.24 : 0.03);
+    mapTrip.heading = Math.atan2(-ux, -uz);
+    const deriv = 6 * rawT * (1 - rawT);
+    mapTrip.speed = (mapTrip.totalDist / mapTrip.duration) * deriv;
+    playerSpeed = mapTrip.speed;
+
+    if (mapTrip.isCar && activeCar) {
+      activeCar.position.set(nx, ny, nz);
+      activeCar.heading = mapTrip.heading;
+      activeCar.mesh.position.copy(activeCar.position);
+      activeCar.mesh.rotation.order = 'YXZ';
+      activeCar.mesh.rotation.y = mapTrip.heading;
+      const yAhead = terrain.getSurfaceHeight(nx + ux * 1.5, nz + uz * 1.5) + 0.24;
+      activeCar.mesh.rotation.x = Math.atan2(yAhead - ny, 1.5);
+      for (const w of activeCar.wheels) w.rotation.x -= Math.min(45, mapTrip.speed) * dt * 3.0;
+    } else {
+      player.position.set(nx, ny, nz);
+      player.yaw = mapTrip.heading + Math.PI;
+      player.walkPhase += dt * 18;
+      const swing = Math.sin(player.walkPhase) * 0.55;
+      player.leftLeg.rotation.x = swing;
+      player.rightLeg.rotation.x = -swing;
+      player.leftArm.rotation.x = -swing * 0.85;
+      player.rightArm.rotation.x = swing * 0.85;
+      player.mesh.position.copy(player.position);
+      player.mesh.rotation.y = player.yaw;
+    }
+
+    if (rawT >= 1) {
+      const wasCar = mapTrip.isCar;
+      mapTrip = null;
+      if (wasCar && activeCar) activeCar.snapToTerrain();
+      else player.snapToTerrain();
+    }
+  } else {
+    playerSpeed = player.update(dt, keys, cameraYaw);
+  }
+
   if (inChurchInterior) {
     player.flying = false;
     if (player.position.y < 0) player.position.y = 0;
@@ -1009,11 +1114,16 @@ function animate() {
   weaponSystem.update(dt, cameraYaw, camera);
   let activeCarSpeed = 0;
   for (const c of cars) {
+    if (mapTrip && mapTrip.isCar && c === activeCar) {
+      activeCarSpeed = mapTrip.speed;
+      continue;
+    }
     const s = c.update(dt, keys);
     if (c === activeCar) activeCarSpeed = s;
   }
 
   const isRidingBus = Boolean(trafficSystem?.isShuttleRiding());
+  const isMapTrip = Boolean(mapTrip);
   const activePos = isRidingBus
     ? trafficSystem.shuttleBus.position
     : activeCar
@@ -1025,31 +1135,31 @@ function animate() {
       ? activeCarSpeed
       : playerSpeed;
 
-  // Kamera třetí osoby s kolizí proti stěnám budov a terénu (při timelapsu autobusu vzdálený pohled z výšky)
-  const aiming = weaponSystem.isAiming && !activeCar && !isRidingBus && !inChurchInterior && weaponSystem.currentWeapon !== 'none';
-  const targetFov = aiming ? 48 : isRidingBus ? 52 : 60;
+  // Kamera třetí osoby s kolizí proti stěnám budov a terénu (při timelapsu autobusu / mapy vzdálený pohled z výšky)
+  const aiming = weaponSystem.isAiming && !activeCar && !isRidingBus && !isMapTrip && !inChurchInterior && weaponSystem.currentWeapon !== 'none';
+  const targetFov = aiming ? 48 : (isRidingBus || isMapTrip) ? 52 : 60;
   if (Math.abs(camera.fov - targetFov) > 0.1) {
     camera.fov += (targetFov - camera.fov) * Math.min(1, dt * 12);
     camera.updateProjectionMatrix();
   }
 
-  const hasPistolOut = !activeCar && !isRidingBus && !inChurchInterior && weaponSystem.currentWeapon !== 'none';
-  const targetY = activePos.y + (isRidingBus ? 1.5 : activeCar?.modelType === 'bus' ? 2.2 : activeCar ? 1.6 : hasPistolOut ? 2.28 : 1.7);
-  if (isRidingBus) {
-    const targetBusYaw = trafficSystem.shuttleBus.heading + busCamYawOffset;
+  const hasPistolOut = !activeCar && !isRidingBus && !isMapTrip && !inChurchInterior && weaponSystem.currentWeapon !== 'none';
+  const targetY = activePos.y + ((isRidingBus || isMapTrip) ? 1.5 : activeCar?.modelType === 'bus' ? 2.2 : activeCar ? 1.6 : hasPistolOut ? 2.28 : 1.7);
+  if (isRidingBus || isMapTrip) {
+    const targetBusYaw = (isRidingBus ? trafficSystem.shuttleBus.heading : mapTrip.heading) + busCamYawOffset;
     let diff = targetBusYaw - busCamYaw;
     while (diff > Math.PI) diff -= Math.PI * 2;
     while (diff < -Math.PI) diff += Math.PI * 2;
     busCamYaw += diff * Math.min(1, dt * 4.5);
   }
-  const useYaw = isRidingBus ? busCamYaw : cameraYaw;
-  const usePitch = isRidingBus ? busCamPitch : cameraPitch;
+  const useYaw = (isRidingBus || isMapTrip) ? busCamYaw : cameraYaw;
+  const usePitch = isRidingBus ? busCamPitch : isMapTrip ? 0.58 : cameraPitch;
   const dirXCam = Math.sin(useYaw) * Math.cos(usePitch);
   const dirYCam = Math.sin(usePitch);
   const dirZCam = Math.cos(useYaw) * Math.cos(usePitch);
-  let effectiveDist = isRidingBus ? busCamDist : aiming ? Math.min(cameraDist, 3.1) : cameraDist;
+  let effectiveDist = isRidingBus ? busCamDist : isMapTrip ? (mapTrip.isCar ? 82 : 46) : aiming ? Math.min(cameraDist, 3.1) : cameraDist;
 
-  if (!inChurchInterior && !isRidingBus) {
+  if (!inChurchInterior && !isRidingBus && !isMapTrip) {
     if (mapStats?.landmarkGroup) {
       camDirVec.set(dirXCam, dirYCam, dirZCam);
       for (const yOff of [0, -0.35]) {
