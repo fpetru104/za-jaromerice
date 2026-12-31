@@ -122,6 +122,7 @@ export async function loadMapWorld(scene, terrain, collisionWorld) {
   const ortofotoRoofGeoms = [];
   const roadGeomsByColor = new Map();
   const roadPaths = [];
+  const interVillageRoads = [];
   const waterGeoms = [];
   const waterPaths = [];
   const parkGeoms = [];
@@ -385,6 +386,9 @@ export async function loadMapWorld(scene, terrain, collisionWorld) {
         }
         if (totalLen >= 18) {
           roadPaths.push(pts);
+          if (['primary', 'secondary', 'tertiary', 'unclassified'].includes(props.highway)) {
+            interVillageRoads.push({ pts, width: style.width });
+          }
         }
       }
     } else if (geom.type === 'LineString' && props.waterway) {
@@ -550,6 +554,125 @@ export async function loadMapWorld(scene, terrain, collisionWorld) {
       parkMesh.receiveShadow = true;
       parkMesh.renderOrder = 1;
       scene.add(parkMesh);
+    }
+  }
+
+  // Stromy podél silnic mezi obcemi (InstancedMesh pro plynulý výkon)
+  if (interVillageRoads.length > 0) {
+    const treePlacements = [];
+    const treeGrid = new Map();
+    const cellSz = 16;
+    const isNearExistingTree = (tx, tz) => {
+      const cx = Math.floor(tx / cellSz);
+      const cz = Math.floor(tz / cellSz);
+      for (let dx = -1; dx <= 1; dx++) {
+        for (let dz = -1; dz <= 1; dz++) {
+          const list = treeGrid.get(`${cx + dx},${cz + dz}`);
+          if (!list) continue;
+          for (const p of list) {
+            if ((p.x - tx) * (p.x - tx) + (p.z - tz) * (p.z - tz) < 169) return true;
+          }
+        }
+      }
+      return false;
+    };
+    const addTreePt = (tx, tz, sc, shade) => {
+      const cx = Math.floor(tx / cellSz);
+      const cz = Math.floor(tz / cellSz);
+      const k = `${cx},${cz}`;
+      let list = treeGrid.get(k);
+      if (!list) {
+        list = [];
+        treeGrid.set(k, list);
+      }
+      list.push({ x: tx, z: tz });
+      treePlacements.push({ x: tx, z: tz, sc, shade });
+    };
+
+    let tSeed = 1337;
+    const nextRand = () => {
+      tSeed = (tSeed * 1664525 + 1013904223) >>> 0;
+      return tSeed / 4294967296;
+    };
+
+    for (const road of interVillageRoads) {
+      const pts = road.pts;
+      const sideOffset = road.width * 0.5 + 3.4;
+      let distAcc = 12;
+      for (let i = 1; i < pts.length; i++) {
+        const p0 = pts[i - 1];
+        const p1 = pts[i];
+        const dx = p1.x - p0.x;
+        const dz = p1.z - p0.z;
+        const segLen = Math.hypot(dx, dz);
+        if (segLen < 1) continue;
+        const ux = dx / segLen;
+        const uz = dz / segLen;
+        const nx = -uz;
+        const nz = ux;
+
+        let d = distAcc;
+        while (d < segLen) {
+          const bx = p0.x + ux * d;
+          const bz = p0.z + uz * d;
+          // Mimo hustou zástavbu centra Jaroměřic
+          const inCore = bx >= -520 && bx <= 620 && bz >= -480 && bz <= 580;
+          if (!inCore && Math.abs(bx) < 4200 && Math.abs(bz) < 4200) {
+            for (const side of [-1, 1]) {
+              if (nextRand() < 0.18) continue;
+              const jitter = (nextRand() - 0.5) * 1.4;
+              const tx = bx + nx * side * (sideOffset + jitter);
+              const tz = bz + nz * side * (sideOffset + jitter);
+              if (collisionWorld.queryCircle(tx, tz, 4.2).length > 0) continue;
+              if (isNearExistingTree(tx, tz)) continue;
+              addTreePt(tx, tz, 0.85 + nextRand() * 0.55, nextRand());
+            }
+          }
+          d += 28 + nextRand() * 10;
+        }
+        distAcc = d - segLen;
+      }
+    }
+
+    if (treePlacements.length > 0) {
+      const trunkGeo = new THREE.CylinderGeometry(0.22, 0.34, 3.2, 6);
+      const trunkMat = new THREE.MeshStandardMaterial({ color: 0x5c3a21, roughness: 0.92 });
+      const crownGeo = new THREE.DodecahedronGeometry(2.3, 1);
+      const crownMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.88 });
+
+      const trunkInst = new THREE.InstancedMesh(trunkGeo, trunkMat, treePlacements.length);
+      const crownInst = new THREE.InstancedMesh(crownGeo, crownMat, treePlacements.length);
+      trunkInst.frustumCulled = false;
+      crownInst.frustumCulled = false;
+
+      const dummy = new THREE.Object3D();
+      const col = new THREE.Color();
+      const greens = [0x166534, 0x15803d, 0x1e7e34, 0x226b2a];
+
+      for (let i = 0; i < treePlacements.length; i++) {
+        const tp = treePlacements[i];
+        const gy = terrain.getSurfaceHeight(tp.x, tp.z);
+
+        dummy.position.set(tp.x, gy + 1.5 * tp.sc, tp.z);
+        dummy.scale.set(tp.sc, tp.sc, tp.sc);
+        dummy.rotation.set(0, tp.shade * Math.PI * 2, 0);
+        dummy.updateMatrix();
+        trunkInst.setMatrixAt(i, dummy.matrix);
+
+        dummy.position.set(tp.x, gy + 3.9 * tp.sc, tp.z);
+        dummy.scale.set(tp.sc * 1.08, tp.sc * 1.15, tp.sc * 1.08);
+        dummy.updateMatrix();
+        crownInst.setMatrixAt(i, dummy.matrix);
+
+        col.setHex(greens[Math.floor(tp.shade * greens.length) % greens.length]);
+        crownInst.setColorAt(i, col);
+      }
+
+      trunkInst.instanceMatrix.needsUpdate = true;
+      crownInst.instanceMatrix.needsUpdate = true;
+      if (crownInst.instanceColor) crownInst.instanceColor.needsUpdate = true;
+      scene.add(trunkInst);
+      scene.add(crownInst);
     }
   }
 
