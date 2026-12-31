@@ -725,6 +725,7 @@ async function init() {
     const stats = await loadMapWorld(scene, terrain, collisionWorld);
     mapStats = stats;
     player.setLandmarkGroup(stats.landmarkGroup);
+    player.setRoofMeshes(stats.roofMeshes);
     player.setGroundMeshes(stats.roadMeshes);
     trafficSystem = new TrafficSystem(scene, terrain, collisionWorld, stats.roadPaths, cars, 96);
     const parkStats = createChateauPark(scene, terrain, collisionWorld);

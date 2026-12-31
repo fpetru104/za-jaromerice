@@ -209,7 +209,7 @@ export async function loadMapWorld(scene, terrain, collisionWorld) {
             ? 19.5
             : landmarkType === 'nadrazi'
               ? 11.5
-              : height + 3.2;
+              : height;
       const isFullCustomLandmark =
         landmarkType &&
         landmarkType !== 'zs_breziny' &&
@@ -560,6 +560,7 @@ export async function loadMapWorld(scene, terrain, collisionWorld) {
     landmarkCount,
     roadPaths,
     roadMeshes,
+    roofMeshes: proceduralRoofGroup.children,
     waterPaths,
     parkPolys,
     landmarkGroup,

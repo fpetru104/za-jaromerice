@@ -41,6 +41,10 @@ export class PlayerController {
     this.groundMeshes = meshes;
   }
 
+  setRoofMeshes(meshes) {
+    this.roofMeshes = meshes || [];
+  }
+
   setIndoorCollisionWorld(world) {
     this.indoorCollisionWorld = world;
   }
@@ -52,6 +56,15 @@ export class PlayerController {
     this.raycaster.far = 4.0;
     const hits = this.raycaster.intersectObjects(this.groundMeshes, false);
     return hits.length > 0 ? hits[0].point.y + 0.03 : -Infinity;
+  }
+
+  getRoofSurfaceHeight(x, z, currentY) {
+    if (!this.roofMeshes?.length || this.indoorMode) return -Infinity;
+    this.rayOrigin.set(x, currentY + 1.4, z);
+    this.raycaster.set(this.rayOrigin, this.downDir);
+    this.raycaster.far = 6.0;
+    const hits = this.raycaster.intersectObjects(this.roofMeshes, false);
+    return hits.length > 0 ? hits[0].point.y + 0.02 : -Infinity;
   }
 
   setCars(cars) {
@@ -437,10 +450,11 @@ export class PlayerController {
     const carRoofY = this.resolveCarCollisions();
     const terrainYAfter = this.indoorMode ? 0 : this.terrain.getSurfaceHeight(this.position.x, this.position.z, this.position.y);
     const roadYAfter = this.getRoadSurfaceHeight(this.position.x, this.position.z, this.position.y);
+    const roofMeshYAfter = this.getRoofSurfaceHeight(this.position.x, this.position.z, this.position.y);
     const customRoofAfter = this.getCustomLandmarkHeight(this.position.x, this.position.z, this.position.y);
     const activeColForRoof = this.indoorMode ? this.indoorCollisionWorld : this.collisionWorld;
     const boxRoofAfter = activeColForRoof ? activeColForRoof.getRoofHeightAt(this.position.x, this.position.z) : -Infinity;
-    const groundY = Math.max(terrainYAfter, roadYAfter, boxRoofAfter, customRoofAfter, carRoofY);
+    const groundY = Math.max(terrainYAfter, roadYAfter, roofMeshYAfter, boxRoofAfter, customRoofAfter, carRoofY);
 
     if (this.flying) {
       const vSpeed = 14.0 * Math.min(4.2, this.flyBoost);
