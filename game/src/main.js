@@ -12,6 +12,13 @@ import { TrafficSystem } from './entities/traffic.js';
 import { WeaponSystem } from './entities/weapons.js';
 import { AutobazarKudlacek } from './world/autobazar.js';
 import { TaxiSystem } from './entities/taxi.js';
+import { SoundSystem } from './systems/audio.js';
+import { loadSaveState, writeSaveState } from './systems/saveState.js';
+import { GarageSystem } from './world/garage.js';
+import { GasStationSystem } from './world/gasStation.js';
+import { ParcelDeliverySystem } from './entities/parcels.js';
+import { PedestrianSystem } from './entities/pedestrians.js';
+import { PoliceSystem } from './entities/police.js';
 
 const appEl = document.getElementById('app');
 const statusEl = document.getElementById('status-text');
@@ -50,7 +57,8 @@ const skyDome = new THREE.Mesh(
     side: THREE.BackSide,
     depthWrite: false,
     uniforms: {
-      uSunDir: { value: sunDirVec }
+      uSunDir: { value: sunDirVec },
+      uNight: { value: 0.0 }
     },
     vertexShader: `
       varying vec3 vWorldDir;
@@ -61,16 +69,17 @@ const skyDome = new THREE.Mesh(
     `,
     fragmentShader: `
       uniform vec3 uSunDir;
+      uniform float uNight;
       varying vec3 vWorldDir;
       void main() {
         vec3 d = normalize(vWorldDir);
         float h = clamp(d.y, 0.0, 1.0);
-        vec3 zenith = vec3(0.28, 0.54, 0.82);
-        vec3 horizon = vec3(0.80, 0.88, 0.93);
+        vec3 zenith = mix(vec3(0.28, 0.54, 0.82), vec3(0.03, 0.05, 0.14), uNight);
+        vec3 horizon = mix(vec3(0.80, 0.88, 0.93), vec3(0.08, 0.12, 0.22), uNight);
         vec3 col = mix(horizon, zenith, pow(h, 0.55));
         float sunAmt = max(dot(d, uSunDir), 0.0);
-        col += vec3(1.0, 0.92, 0.74) * pow(sunAmt, 14.0) * 0.28;
-        col += vec3(1.0, 0.97, 0.88) * smoothstep(0.9985, 0.9998, sunAmt) * 0.9;
+        col += vec3(1.0, 0.92, 0.74) * pow(sunAmt, 14.0) * 0.28 * (1.0 - uNight);
+        col += vec3(1.0, 0.97, 0.88) * smoothstep(0.9985, 0.9998, sunAmt) * 0.9 * (1.0 - uNight);
         gl_FragColor = vec4(col, 1.0);
       }
     `
@@ -149,9 +158,90 @@ parkingSlots.forEach((slot, idx) => {
   cars.push(parkedCar);
 });
 let activeCar = null;
+const soundSystem = new SoundSystem();
+window.__hrejSound = soundSystem;
+const savedData = loadSaveState();
+
 const weaponSystem = new WeaponSystem(scene, terrain, player, cars, collisionWorld);
+if (savedData) {
+  if (typeof savedData.money === 'number') {
+    weaponSystem.money = savedData.money;
+    weaponSystem._lastSavedMoney = savedData.money;
+  }
+  if (typeof savedData.bankMoney === 'number') weaponSystem.bankMoney = savedData.bankMoney;
+  if (typeof savedData.ammo === 'number') weaponSystem.ammo = savedData.ammo;
+  if (Array.isArray(savedData.weapons) && savedData.weapons.length > 0) {
+    weaponSystem.weapons = savedData.weapons;
+    weaponSystem.selectedIdx = Math.min(1, weaponSystem.weapons.length - 1);
+  }
+  weaponSystem.updateWeaponVisibility();
+}
+
 const autobazar = new AutobazarKudlacek(scene, terrain, collisionWorld, cars, weaponSystem, player);
 const taxiSystem = new TaxiSystem(scene, terrain, collisionWorld, cars, weaponSystem, player);
+const garageSystem = new GarageSystem(scene, terrain, collisionWorld, cars, weaponSystem, player, savedData?.ownedCars || []);
+const gasStation = new GasStationSystem(scene, terrain, collisionWorld, weaponSystem, player);
+const parcelSystem = new ParcelDeliverySystem(scene, terrain, weaponSystem, player);
+const pedestrianSystem = new PedestrianSystem(scene, terrain, collisionWorld);
+weaponSystem.pedestrianSystem = pedestrianSystem;
+const policeSystem = new PoliceSystem(scene, terrain, collisionWorld, cars, weaponSystem, player, garageSystem, autobazar);
+window.__hrejPolice = policeSystem;
+
+const persistGame = () => {
+  writeSaveState({
+    money: weaponSystem.money,
+    bankMoney: weaponSystem.bankMoney,
+    ammo: weaponSystem.ammo,
+    weapons: weaponSystem.weapons,
+    ownedCars: garageSystem.ownedCars
+  });
+};
+weaponSystem.onStateChange = persistGame;
+garageSystem.onChange = persistGame;
+autobazar.onBuyCar = (spec) => garageSystem.addOwnedCar(spec);
+
+// Pouliční lampy pro noční režim
+const nightLights = [];
+for (const [lx, lz] of [[182, 42], [198, 28], [-82, -225], [-92, 495], [318, -118]]) {
+  const pl = new THREE.PointLight(0xfef08a, 0, 38, 1.5);
+  pl.position.set(lx, terrain.getSurfaceHeight(lx, lz) + 6.5, lz);
+  scene.add(pl);
+  nightLights.push(pl);
+}
+
+let dayCycleTime = 0.25; // 0..1 (0.25 = den, 0.75 = noc)
+let autoDayCycle = true;
+const dayNightBtn = document.createElement('button');
+dayNightBtn.type = 'button';
+dayNightBtn.textContent = '☀️ Den [N]';
+dayNightBtn.style.cssText =
+  'position:fixed;top:14px;right:16px;z-index:45;padding:7px 12px;border-radius:10px;background:rgba(15,23,42,0.84);color:#fde047;border:1px solid rgba(250,204,21,0.35);font:600 13px/1.2 system-ui,sans-serif;cursor:pointer;';
+document.body.appendChild(dayNightBtn);
+dayNightBtn.addEventListener('click', () => {
+  autoDayCycle = false;
+  dayCycleTime = (dayCycleTime >= 0.5 ? 0.22 : 0.76);
+});
+
+// Mini-mapa v levém dolním rohu
+const minimapCanvas = document.createElement('canvas');
+minimapCanvas.width = 164;
+minimapCanvas.height = 164;
+minimapCanvas.style.cssText =
+  'position:fixed;left:16px;bottom:124px;z-index:40;width:164px;height:164px;border-radius:18px;border:2px solid rgba(255,255,255,0.22);background:rgba(15,23,42,0.85);box-shadow:0 10px 28px rgba(0,0,0,0.45);pointer-events:none;';
+document.body.appendChild(minimapCanvas);
+const minimapCtx = minimapCanvas.getContext('2d');
+
+const extraPromptEl = document.createElement('button');
+extraPromptEl.type = 'button';
+extraPromptEl.style.cssText =
+  'position:fixed;left:50%;bottom:284px;transform:translateX(-50%);z-index:45;display:none;padding:10px 18px;border-radius:12px;background:rgba(15,23,42,0.92);color:#67e8f9;border:1px solid rgba(56,189,248,0.55);font:600 14px/1.2 system-ui,sans-serif;cursor:pointer;';
+document.body.appendChild(extraPromptEl);
+extraPromptEl.addEventListener('click', () => {
+  const refPos = activeCar ? activeCar.position : player.position;
+  if (gasStation.isNearStation(refPos)) gasStation.openMenu(activeCar);
+  else if (garageSystem.isNearGarage(player.position)) garageSystem.openMenu();
+  else if (parcelSystem.isNearHub(player.position)) parcelSystem.openMenu();
+});
 
 const taxiPromptEl = document.createElement('button');
 taxiPromptEl.type = 'button';
@@ -507,6 +597,9 @@ const getMapPins = () => {
   pins.push({ key: 'auto', label: 'Auto', x: car.position.x, z: car.position.z, cat: 'landmark' });
   pins.push({ key: 'autobazar', label: 'Autobazar Kudláček', x: -92.0, z: 502.0, cat: 'landmark' });
   pins.push({ key: 'taxi', label: 'Taxi stanoviště', x: -51.5, z: -216.8, cat: 'landmark' });
+  pins.push({ key: 'garage', label: 'Vlastní garáž', x: 319.0, z: -117.5, cat: 'landmark' });
+  pins.push({ key: 'fuel', label: 'Čerpací stanice', x: -167.5, z: 609.0, cat: 'landmark' });
+  pins.push({ key: 'police', label: 'Policie ČR · Služebna', x: -73.6, z: -138.0, cat: 'landmark' });
   return pins;
 };
 
@@ -727,8 +820,15 @@ window.addEventListener('keydown', (e) => {
   keys.add(e.code);
 
   if (e.code === 'KeyE') {
+    const refPos = activeCar ? activeCar.position : player.position;
     if (inChurchInterior) {
       exitChurchInterior();
+    } else if (gasStation.isNearStation(refPos) && !trafficSystem?.isShuttleRiding()) {
+      gasStation.openMenu(activeCar);
+    } else if (garageSystem.isNearGarage(player.position) && !activeCar && !trafficSystem?.isShuttleRiding()) {
+      garageSystem.openMenu();
+    } else if (parcelSystem.isNearHub(player.position) && !activeCar && !trafficSystem?.isShuttleRiding()) {
+      parcelSystem.openMenu();
     } else if (weaponSystem.isNearAtm(player.position) && !activeCar && !trafficSystem?.isShuttleRiding()) {
       weaponSystem.openAtmMenu();
     } else if (weaponSystem.isNearShootingRange(player.position) && !activeCar && !trafficSystem?.isShuttleRiding()) {
@@ -743,6 +843,13 @@ window.addEventListener('keydown', (e) => {
       enterChurchInterior();
     }
   }
+  if (e.code === 'KeyH' && activeCar) {
+    soundSystem.playHorn();
+  }
+  if (e.code === 'KeyN') {
+    autoDayCycle = false;
+    dayCycleTime = dayCycleTime >= 0.5 ? 0.22 : 0.76;
+  }
   if (e.code === 'KeyT') {
     terrain.enabled = !terrain.enabled;
     terrain.updateGeometry();
@@ -750,6 +857,10 @@ window.addEventListener('keydown', (e) => {
     cars.forEach((c) => c.snapToTerrain());
     autobazar.refreshPositions();
     taxiSystem.refreshPositions();
+    garageSystem.refreshPositions();
+    gasStation.refreshPositions();
+    parcelSystem.refreshPositions();
+    policeSystem.refreshPositions();
   }
   if (e.code === 'KeyO' && mapStats?.toggleOrtofotoRoofs) {
     mapStats.toggleOrtofotoRoofs();
@@ -761,6 +872,9 @@ window.addEventListener('keydown', (e) => {
     if (mapOpen) toggleMapModal(false);
     if (busMenuOpen) closeBusMenu();
     if (autobazar.menuOpen) autobazar.closeMenu();
+    if (garageSystem.menuOpen) garageSystem.closeMenu();
+    if (gasStation.menuOpen) gasStation.closeMenu();
+    if (parcelSystem.menuOpen) parcelSystem.closeMenu();
     if (weaponSystem.menuOpen) weaponSystem.closeMenus();
     else if (weaponSystem.minigameActive && !mapOpen && !busMenuOpen && !autobazar.menuOpen) weaponSystem.stopTargetMinigame();
   }
@@ -777,7 +891,7 @@ renderer.domElement.addEventListener('click', () => {
 renderer.domElement.addEventListener('contextmenu', (e) => e.preventDefault());
 
 window.addEventListener('mousedown', (e) => {
-  if (mapOpen || busMenuOpen || weaponSystem.menuOpen || autobazar.menuOpen) return;
+  if (mapOpen || busMenuOpen || weaponSystem.menuOpen || autobazar.menuOpen || garageSystem.menuOpen || gasStation.menuOpen || parcelSystem.menuOpen) return;
   if (e.button === 1) {
     e.preventDefault();
     middleMouseDown = true;
@@ -861,6 +975,9 @@ function toggleVehicle() {
     if (nearest) {
       nearest.occupied = true;
       nearest.takenByPlayer = true;
+      if (nearest.isPolice) {
+        policeSystem.reportCrime(4000, 'Krádež policejního auta');
+      }
       activeCar = nearest;
       player.setActive(false);
       const MODEL_LABELS = {
@@ -1109,6 +1226,7 @@ async function init() {
       .filter(Boolean);
     trafficSystem.spawnVillageBuses(villageCoords);
     taxiSystem.setRoadFinder(stats.findRoadPath);
+    parcelSystem.setRoadFinder(stats.findRoadPath);
     const parkStats = createChateauPark(scene, terrain, collisionWorld);
     const namestiMeshes = createNamestiMiru(scene, terrain, collisionWorld);
     const busParking = createBusStationParking(scene, terrain);
@@ -1149,6 +1267,10 @@ async function init() {
     weaponSystem.refreshPositions();
     autobazar.refreshPositions();
     taxiSystem.refreshPositions();
+    garageSystem.refreshPositions();
+    gasStation.refreshPositions();
+    parcelSystem.refreshPositions();
+    policeSystem.refreshPositions();
     cars.forEach((c) => c.snapToTerrain());
     setLoadingProgress(100, 'Svět připraven!');
     setTimeout(hideLoadingScreen, 250);
@@ -1243,8 +1365,54 @@ function animate() {
   }
   if (trafficSystem && !inChurchInterior) trafficSystem.update(dt);
   if (!inChurchInterior) resolveCarCollisions(cars);
+  // Střídání dne a noci + rozsvěcení světel
+  if (autoDayCycle) {
+    dayCycleTime = (dayCycleTime + dt * 0.0045) % 1;
+  }
+  const nightMix = Math.max(0, Math.min(1, 0.5 - 0.5 * Math.cos(dayCycleTime * Math.PI * 2 + Math.PI)));
+  skyDome.material.uniforms.uNight.value = nightMix;
+  sunLight.intensity = 1.85 - nightMix * 1.45;
+  hemiLight.intensity = 0.95 - nightMix * 0.65;
+  scene.fog.color.setRGB(
+    0.80 * (1 - nightMix) + 0.05 * nightMix,
+    0.88 * (1 - nightMix) + 0.08 * nightMix,
+    0.93 * (1 - nightMix) + 0.16 * nightMix
+  );
+  for (const pl of nightLights) {
+    pl.intensity = nightMix * 28;
+  }
+  for (const c of cars) {
+    if (c.lightMat && !c.exploded) {
+      c.lightMat.emissiveIntensity = 0.65 + nightMix * 1.8;
+    }
+  }
+  if (window.__hrejClockDialMat) {
+    window.__hrejClockDialMat.emissiveIntensity = nightMix * 0.95;
+  }
+  dayNightBtn.textContent = nightMix > 0.45 ? '🌙 Noc [N]' : '☀️ Den [N]';
+
   weaponSystem.update(dt, cameraYaw, camera);
   autobazar.update(dt);
+  pedestrianSystem.update(dt, player, cars);
+  parcelSystem.update(activeCar ? activeCar.position : player.position);
+  policeSystem.update(dt, activeCar ? activeCar.position : player.position, Boolean(trafficSystem?.isShuttleRiding()), (px, pz) => {
+    if (activeCar) {
+      activeCar.occupied = false;
+      activeCar = null;
+    }
+    mapTrip = null;
+    keys.clear();
+    player.flying = false;
+    player.velocityY = 0;
+    player.onGround = true;
+    player.indoorMode = false;
+    player.setActive(true);
+    player.position.set(px, 0, pz);
+    player.snapToTerrain();
+    modeBadgeEl.textContent = 'Chůze';
+    modeBadgeEl.classList.remove('driving');
+    persistGame();
+  });
   taxiSystem.update(dt, activeCar, (tx, tz, onArrived) => {
     startMapRoadTrip(tx, tz, 360, () => {
       activeCar = null;
@@ -1282,7 +1450,7 @@ function animate() {
 
   // Kamera třetí osoby s kolizí proti stěnám budov a terénu (při timelapsu autobusu / mapy vzdálený pohled z výšky)
   const aiming = weaponSystem.isAiming && !activeCar && !isRidingBus && !isMapTrip && !inChurchInterior && weaponSystem.currentWeapon !== 'none';
-  if (!mapOpen && !busMenuOpen && !weaponSystem.menuOpen && !autobazar.menuOpen) {
+  if (!mapOpen && !busMenuOpen && !weaponSystem.menuOpen && !autobazar.menuOpen && !garageSystem.menuOpen && !gasStation.menuOpen && !parcelSystem.menuOpen) {
     const zoomIn = keys.has('Equal') || keys.has('NumpadAdd') || keys.has('PageUp');
     const zoomOut = keys.has('Minus') || keys.has('NumpadSubtract') || keys.has('PageDown');
     if (zoomIn || zoomOut) {
@@ -1403,6 +1571,24 @@ function animate() {
       taxiPromptEl.style.display = 'none';
     }
 
+    const refPos = activeCar ? activeCar.position : player.position;
+    if (!autobazar.menuOpen && !weaponSystem.menuOpen && !garageSystem.menuOpen && !gasStation.menuOpen && !parcelSystem.menuOpen) {
+      if (gasStation.isNearStation(refPos)) {
+        extraPromptEl.textContent = activeCar ? 'Benzínka · Natankovat / Opravit [E]' : 'Benzínka (přijeď autem)';
+        extraPromptEl.style.display = 'block';
+      } else if (!activeCar && garageSystem.isNearGarage(player.position)) {
+        extraPromptEl.textContent = 'Vlastní garáž · Vyvolat auto [E]';
+        extraPromptEl.style.display = 'block';
+      } else if (!activeCar && parcelSystem.isNearHub(player.position)) {
+        extraPromptEl.textContent = 'Rozvoz balíků (AlzaBox / GLS / Z-BOX) [E]';
+        extraPromptEl.style.display = 'block';
+      } else {
+        extraPromptEl.style.display = 'none';
+      }
+    } else {
+      extraPromptEl.style.display = 'none';
+    }
+
     const nearKostel =
       !activeCar &&
       !nearBus &&
@@ -1412,7 +1598,69 @@ function animate() {
       if (nearKostel) interiorBtnEl.textContent = 'Vstoupit do kostela [E]';
     }
   }
-  speedEl.textContent = `${Math.round(activeSpeed * 3.6)} km/h`;
+  const kmh = Math.round(activeSpeed * 3.6);
+  speedEl.textContent = activeCar
+    ? `${kmh} km/h · Palivo ${Math.round(activeCar.fuel ?? 100)} %`
+    : `${kmh} km/h`;
+
+  // Vykreslení mini-mapy v rohu obrazovky
+  if (minimapCtx) {
+    const mw = 164, mh = 164, half = 82, sc = 0.24;
+    minimapCtx.clearRect(0, 0, mw, mh);
+    minimapCtx.fillStyle = 'rgba(15, 23, 42, 0.88)';
+    minimapCtx.fillRect(0, 0, mw, mh);
+
+    if (mapStats?.roadPaths) {
+      minimapCtx.strokeStyle = 'rgba(148, 163, 184, 0.45)';
+      minimapCtx.lineWidth = 2;
+      for (const path of mapStats.roadPaths) {
+        minimapCtx.beginPath();
+        let started = false;
+        for (const pt of path) {
+          const sx = half + (pt.x - activePos.x) * sc;
+          const sy = half + (pt.z - activePos.z) * sc;
+          if (!started) {
+            minimapCtx.moveTo(sx, sy);
+            started = true;
+          } else {
+            minimapCtx.lineTo(sx, sy);
+          }
+        }
+        minimapCtx.stroke();
+      }
+    }
+
+    const drawMarker = (wx, wz, col, r = 4.5) => {
+      const mx = Math.max(8, Math.min(mw - 8, half + (wx - activePos.x) * sc));
+      const my = Math.max(8, Math.min(mh - 8, half + (wz - activePos.z) * sc));
+      minimapCtx.fillStyle = col;
+      minimapCtx.beginPath();
+      minimapCtx.arc(mx, my, r, 0, Math.PI * 2);
+      minimapCtx.fill();
+    };
+    drawMarker(-92, 502, '#eab308', 3.5);
+    drawMarker(319, -117.5, '#38bdf8', 3.5);
+    drawMarker(-167.5, 609.0, '#ef4444', 3.5);
+    drawMarker(-73.6, -138.0, '#3b82f6', 3.5);
+    if (taxiSystem.missionActive && taxiSystem.currentJob) {
+      drawMarker(taxiSystem.currentJob.x, taxiSystem.currentJob.z, '#facc15', 5.5);
+    }
+    if (parcelSystem.activeJob) {
+      drawMarker(parcelSystem.activeJob.x, parcelSystem.activeJob.z, '#22d3ee', 5.5);
+    }
+
+    minimapCtx.save();
+    minimapCtx.translate(half, half);
+    minimapCtx.rotate(-useYaw);
+    minimapCtx.fillStyle = '#4ade80';
+    minimapCtx.beginPath();
+    minimapCtx.moveTo(0, -7);
+    minimapCtx.lineTo(5, 6);
+    minimapCtx.lineTo(-5, 6);
+    minimapCtx.closePath();
+    minimapCtx.fill();
+    minimapCtx.restore();
+  }
   if (btnTouchRepair) {
     btnTouchRepair.classList.toggle('hidden', !(activeCar && activeCar.health < 99));
   }

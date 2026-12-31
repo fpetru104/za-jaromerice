@@ -32,6 +32,7 @@ export class CarEntity {
     this.angularVel = 0;
     this.stunTimer = 0;
     this.health = 100;
+    this.fuel = 100;
     this.damageLevel = 0;
     this.isBurning = false;
     this.exploded = false;
@@ -919,6 +920,7 @@ export class CarEntity {
   explode() {
     if (this.exploded) return;
     this.exploded = true;
+    window.__hrejSound?.playExplosion();
     this.isBurning = false;
     this.health = 0;
     this.damageLevel = 1;
@@ -959,9 +961,11 @@ export class CarEntity {
 
   repair() {
     this.health = 100;
+    this.fuel = 100;
     this.damageLevel = 0;
     this.isBurning = false;
     this.exploded = false;
+    this._bazarFineCharged = false;
     this.stunTimer = 0;
     if (this.mesh) {
       this.mesh.scale.set(1, 1, 1);
@@ -1087,10 +1091,16 @@ export class CarEntity {
       if (keys.has('KeyR')) {
         this.repair();
       }
-      const throttle =
+      let throttle =
         this.touchThrottle +
         (keys.has('KeyW') || keys.has('ArrowUp') ? 1 : 0) -
         (keys.has('KeyS') || keys.has('ArrowDown') ? 1 : 0);
+
+      if (this.fuel <= 0) {
+        throttle = 0;
+      } else if (Math.abs(this.speed) > 0.2) {
+        this.fuel = Math.max(0, this.fuel - Math.abs(this.speed) * dt * 0.045);
+      }
 
       if (throttle > 0.1) {
         this.speed += accel * Math.min(1, throttle) * dt;

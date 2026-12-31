@@ -877,7 +877,15 @@ function buildKostel(group, bounds) {
   const rustOchreMat = new THREE.MeshStandardMaterial({ map: makeRusticatedOchreTex(), roughness: 0.78 });
   const churchWinMat = new THREE.MeshStandardMaterial({ map: makeChurchWinTex(), roughness: 0.42, metalness: 0.15 });
   const churchDoorMat = new THREE.MeshStandardMaterial({ map: makeChurchDoorTex(), roughness: 0.78 });
-  const clockDialMat = new THREE.MeshStandardMaterial({ map: makeClockDialTex(), roughness: 0.35 });
+  const clockDialTex = makeClockDialTex();
+  const clockDialMat = new THREE.MeshStandardMaterial({
+    map: clockDialTex,
+    emissive: 0xfef3c7,
+    emissiveMap: clockDialTex,
+    emissiveIntensity: 0.0,
+    roughness: 0.35
+  });
+  window.__hrejClockDialMat = clockDialMat;
 
   // Pomocník pro přidání obloukového okna nebo dveří na západní (-X) stěnu
   const addArchedOpening = (xFront, yBottom, zCenter, width, height, fillMat, withSill = false, withHood = true) => {

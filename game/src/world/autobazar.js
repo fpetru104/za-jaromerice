@@ -59,6 +59,7 @@ export class AutobazarKudlacek {
     this.player = player;
 
     this.menuOpen = false;
+    this.onBuyCar = null;
     this.kioskPos = new THREE.Vector3(KIOSK_X, 0, KIOSK_Z);
     this.entries = [];
     this.terrainSynced = [];
@@ -439,6 +440,7 @@ export class AutobazarKudlacek {
     this.weaponSystem.money -= entry.spec.price;
     this.weaponSystem.updateWeaponVisibility();
     entry.car.lockedForSale = false;
+    if (this.onBuyCar) this.onBuyCar(entry.spec);
     this.closeMenu();
     this.player.position.set(entry.car.position.x + 2.2, entry.car.position.y, entry.car.position.z);
     this.player.snapToTerrain();

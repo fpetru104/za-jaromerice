@@ -58,6 +58,8 @@ export class WeaponSystem {
     this.bankMoney = 0;
     this.ammo = 0;
     this.weapons = ['none'];
+    this.onStateChange = null;
+    this._lastSavedMoney = 500;
     this.selectedIdx = 0;
     this.isAiming = false;
     this.isFiring = false;
@@ -867,6 +869,11 @@ export class WeaponSystem {
     if (this.moneyEl) {
       this.moneyEl.textContent = this.formatKc(this.money);
     }
+    if (this.money > this._lastSavedMoney) {
+      window.__hrejSound?.playCash();
+    }
+    this._lastSavedMoney = this.money;
+    if (this.onStateChange) this.onStateChange();
     if (this.badgeEl) {
       if (this.minigameActive && this.player.active) {
         this.badgeEl.style.display = 'block';
@@ -921,6 +928,7 @@ export class WeaponSystem {
 
     this.cooldown = def.cooldown;
     this.recoilTimer = Math.min(0.16, def.cooldown * 0.85);
+    window.__hrejSound?.playGunshot(this.currentWeapon);
 
     this.player.rightArm.rotation.x = -Math.PI * 0.48;
     this.player.mesh.updateMatrixWorld(true);
@@ -930,9 +938,15 @@ export class WeaponSystem {
     this.muzzleFlash.visible = true;
 
     const carMeshes = [];
+    const pedMeshes = [];
     if (!this.minigameActive) {
       for (const c of this.cars) {
         if (c.mesh && !c.occupied) carMeshes.push(c.mesh);
+      }
+      if (this.pedestrianSystem?.peds) {
+        for (const ped of this.pedestrianSystem.peds) {
+          if (!ped.dead) pedMeshes.push(ped.group);
+        }
       }
     }
     const targetMeshes = this.minigameActive
@@ -970,6 +984,21 @@ export class WeaponSystem {
         }
       }
 
+      if (pedMeshes.length > 0) {
+        const pedHits = this.raycaster.intersectObjects(pedMeshes, true);
+        if (pedHits.length > 0) {
+          endPos.copy(pedHits[0].point);
+          const pedEnt = pedHits[0].object.userData?.pedEntity;
+          if (pedEnt) {
+            this.pedestrianSystem.applyBulletHit(pedEnt, def.damage, this.raycaster.ray.direction);
+            window.__hrejPolice?.reportCrime(3000, 'Střelba do chodce');
+            this.spawnImpactSpark(endPos, true);
+            this.spawnTracer(muzzlePos, endPos);
+            continue;
+          }
+        }
+      }
+
       const carHits = carMeshes.length > 0 ? this.raycaster.intersectObjects(carMeshes, true) : [];
       let hitCar = null;
 
@@ -982,6 +1011,19 @@ export class WeaponSystem {
 
       if (hitCar) {
         hitCar.applyBulletHit(def.damage);
+        if (!this.minigameActive) {
+          if (hitCar.lockedForSale && hitCar.salePrice > 0) {
+            if (!hitCar._bazarFineCharged) {
+              hitCar._bazarFineCharged = true;
+              window.__hrejPolice?.reportCrime(
+                hitCar.salePrice,
+                `Poškození vozu v autobazaru (${hitCar.displayName || 'VW/Škoda'})`
+              );
+            }
+          } else {
+            window.__hrejPolice?.reportCrime(1500, 'Střelba do vozidla');
+          }
+        }
         this.spawnImpactSpark(endPos, true);
       } else {
         this.spawnImpactSpark(endPos, false);
