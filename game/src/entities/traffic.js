@@ -127,7 +127,7 @@ export class TrafficSystem {
 
   update(dt) {
     for (const a of this.agents) {
-      if (a.entity.occupied || a.entity.takenByPlayer) continue;
+      if (a.entity.occupied || a.entity.takenByPlayer || a.entity.exploded) continue;
       if (a.entity.stunTimer > 0) continue;
 
       const pts = a.path;
@@ -155,7 +155,38 @@ export class TrafficSystem {
       const ux = dx / segLen;
       const uz = dz / segLen;
 
-      a.t += (a.speed * dt) / segLen;
+      // Pravostranný provoz (posun o 1.5 m doprava od osy silnice)
+      const laneX = -uz * 1.5;
+      const laneZ = ux * 1.5;
+
+      const curX = p0.x + dx * a.t + laneX;
+      const curZ = p0.z + dz * a.t + laneZ;
+
+      // Kontrola bezpečného odstupu od auta jedoucího vpředu (zabrání hromadným bouračkám)
+      let speedFactor = 1.0;
+      for (const other of this.agents) {
+        if (other === a) continue;
+        const ox = other.entity.position.x - curX;
+        const oz = other.entity.position.z - curZ;
+        if (ox * ox + oz * oz > 64) continue;
+        const forward = ox * ux + oz * uz;
+        const lateral = -ox * uz + oz * ux;
+        if (forward > 0.3 && forward < 7.5 && Math.abs(lateral) < 2.2) {
+          if (forward < 4.6) {
+            speedFactor = 0;
+            break;
+          }
+          speedFactor = Math.min(speedFactor, (forward - 4.6) / 2.9);
+        }
+      }
+
+      const effSpeed = a.speed * speedFactor;
+      if (effSpeed <= 0.05) {
+        a.entity.trafficSpeed = 0;
+        continue;
+      }
+
+      a.t += (effSpeed * dt) / segLen;
       if (a.t >= 1) {
         a.segIdx = nextIdx;
         a.t -= 1;
@@ -163,10 +194,6 @@ export class TrafficSystem {
         this.pickNextRoute(a, a.segIdx, ux, uz, isEnd);
         continue;
       }
-
-      // Pravostranný provoz (posun o 1.5 m doprava od osy silnice)
-      const laneX = -uz * 1.5;
-      const laneZ = ux * 1.5;
 
       const x = p0.x + dx * a.t + laneX;
       const z = p0.z + dz * a.t + laneZ;
@@ -176,13 +203,13 @@ export class TrafficSystem {
 
       a.entity.position.set(x, y, z);
       a.entity.heading = heading;
-      a.entity.trafficSpeed = a.speed;
+      a.entity.trafficSpeed = effSpeed;
       a.entity.mesh.position.set(x, y, z);
       a.entity.mesh.rotation.order = 'YXZ';
       a.entity.mesh.rotation.y = heading;
       a.entity.mesh.rotation.x = Math.atan2(yAhead - y, 1.5);
       for (const w of a.entity.wheels) {
-        w.rotation.x -= a.speed * dt * 3.1;
+        w.rotation.x -= effSpeed * dt * 3.1;
       }
     }
   }

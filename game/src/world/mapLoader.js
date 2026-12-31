@@ -10,6 +10,7 @@ const ROAD_STYLES = {
   secondary: { width: 7.5, texType: 'asphalt_marked', yOffset: 0.26 },
   tertiary: { width: 6.5, texType: 'asphalt_marked', yOffset: 0.24 },
   residential: { width: 5.2, texType: 'asphalt_plain', yOffset: 0.22 },
+  living_street: { width: 4.6, texType: 'asphalt_plain', yOffset: 0.21 },
   unclassified: { width: 4.8, texType: 'asphalt_plain', yOffset: 0.21 },
   service: { width: 3.6, texType: 'asphalt_plain', yOffset: 0.19 },
   track: { width: 3.0, texType: 'track', yOffset: 0.18 },
@@ -489,23 +490,26 @@ export async function loadMapWorld(scene, terrain, collisionWorld) {
     }
   }
 
-  // Sloučení silnic podle typu textury
+  // Sloučení silnic podle typu textury (hlavní silnice s čarami mají prioritu nad vedlejšími bez Z-fightingu)
   const roadMeshes = [];
   for (const [texType, geoms] of roadGeomsByColor.entries()) {
     const merged = mergeGeometries(geoms, false);
     if (!merged) continue;
+    const isMarked = texType === 'asphalt_marked';
+    const isPlain = texType === 'asphalt_plain';
+    const polyFactor = isMarked ? -4 : (isPlain ? -3 : -2);
     const mat = new THREE.MeshStandardMaterial({
       map: getRoadTexture(texType),
       roughness: 0.9,
       metalness: 0.03,
       side: THREE.DoubleSide,
       polygonOffset: true,
-      polygonOffsetFactor: -3,
-      polygonOffsetUnits: -3
+      polygonOffsetFactor: polyFactor,
+      polygonOffsetUnits: polyFactor
     });
     const mesh = new THREE.Mesh(merged, mat);
     mesh.receiveShadow = true;
-    mesh.renderOrder = 3;
+    mesh.renderOrder = isMarked ? 4 : (isPlain ? 3 : 2);
     scene.add(mesh);
     roadMeshes.push(mesh);
   }

@@ -29,8 +29,12 @@ export class CarEntity {
     this.stunTimer = 0;
     this.health = 100;
     this.damageLevel = 0;
+    this.isBurning = false;
+    this.exploded = false;
     this.smokeTimer = 0;
+    this.flameTimer = 0;
     this.smokeParticles = [];
+    this.explosionEffects = [];
 
     this.wheels = [];
     this.bodyMesh = null;
@@ -42,6 +46,10 @@ export class CarEntity {
       this.modelType === 'roomster'
         ? this.createRoomsterMesh(this.bodyColor)
         : this.createCarMesh(this.bodyColor);
+    this.mesh.userData.carEntity = this;
+    this.mesh.traverse((o) => {
+      o.userData.carEntity = this;
+    });
     scene.add(this.mesh);
     this.snapToTerrain();
   }
@@ -449,9 +457,71 @@ export class CarEntity {
     }
   }
 
+  applyBulletHit(dmg = 28) {
+    if (this.exploded) return;
+    this.health = Math.max(0, this.health - dmg);
+    this.damageLevel = 1 - this.health / 100;
+
+    if (this.bodyMat) {
+      const scorched = new THREE.Color(0x334155);
+      this.bodyMat.color.copy(this.baseColor).lerp(scorched, this.damageLevel * 0.55);
+      this.bodyMat.roughness = 0.26 + this.damageLevel * 0.6;
+    }
+
+    if (this.health <= 50 && this.health > 0) {
+      this.isBurning = true;
+    }
+    if (this.health <= 0) {
+      this.explode();
+    }
+  }
+
+  explode() {
+    if (this.exploded) return;
+    this.exploded = true;
+    this.isBurning = false;
+    this.health = 0;
+    this.damageLevel = 1;
+    this.speed = 0;
+    this.trafficSpeed = 0;
+    this.stunTimer = 999999;
+
+    if (this.mesh) {
+      this.mesh.scale.set(1.03, 0.91, 1.02);
+    }
+    if (this.bodyMat) {
+      this.bodyMat.color.setHex(0x111827);
+      this.bodyMat.roughness = 0.96;
+      this.bodyMat.metalness = 0.04;
+    }
+    if (this.lightMat) {
+      this.lightMat.emissiveIntensity = 0;
+      this.lightMat.color.setHex(0x1f2937);
+    }
+    if (this.tailMat) {
+      this.tailMat.emissiveIntensity = 0;
+      this.tailMat.color.setHex(0x1f2937);
+    }
+
+    // Vizuální exploze: ohnivá koule + žlutooranžový záblesk
+    const fireballMat = new THREE.MeshBasicMaterial({ color: 0xf97316, transparent: true, opacity: 0.92 });
+    const fireball = new THREE.Mesh(new THREE.SphereGeometry(1.1, 12, 10), fireballMat);
+    fireball.position.set(this.position.x, this.position.y + 1.1, this.position.z);
+    this.scene.add(fireball);
+    this.explosionEffects.push({ mesh: fireball, life: 0.75, maxLife: 0.75, grow: 4.5 });
+
+    const coreMat = new THREE.MeshBasicMaterial({ color: 0xfef08a, transparent: true, opacity: 0.95 });
+    const core = new THREE.Mesh(new THREE.SphereGeometry(0.7, 10, 8), coreMat);
+    core.position.set(this.position.x, this.position.y + 1.2, this.position.z);
+    this.scene.add(core);
+    this.explosionEffects.push({ mesh: core, life: 0.45, maxLife: 0.45, grow: 5.5 });
+  }
+
   repair() {
     this.health = 100;
     this.damageLevel = 0;
+    this.isBurning = false;
+    this.exploded = false;
     this.stunTimer = 0;
     if (this.mesh) {
       this.mesh.scale.set(1, 1, 1);
@@ -459,6 +529,7 @@ export class CarEntity {
     if (this.bodyMat) {
       this.bodyMat.color.copy(this.baseColor);
       this.bodyMat.roughness = 0.26;
+      this.bodyMat.metalness = 0.35;
     }
     if (this.lightMat) {
       this.lightMat.emissiveIntensity = 0.65;
@@ -470,7 +541,21 @@ export class CarEntity {
   }
 
   updateSmoke(dt) {
-    // Aktualizace stávajících částic kouře
+    // Aktualizace exploze
+    for (let i = this.explosionEffects.length - 1; i >= 0; i--) {
+      const ex = this.explosionEffects[i];
+      ex.life -= dt;
+      if (ex.life <= 0) {
+        this.scene.remove(ex.mesh);
+        this.explosionEffects.splice(i, 1);
+      } else {
+        ex.mesh.scale.addScalar(dt * ex.grow);
+        ex.mesh.position.y += dt * 1.8;
+        ex.mesh.material.opacity = Math.max(0, (ex.life / ex.maxLife) * 0.92);
+      }
+    }
+
+    // Aktualizace stávajících částic kouře a plamenů
     for (let i = this.smokeParticles.length - 1; i >= 0; i--) {
       const p = this.smokeParticles[i];
       p.life -= dt;
@@ -478,36 +563,65 @@ export class CarEntity {
         this.scene.remove(p.mesh);
         this.smokeParticles.splice(i, 1);
       } else {
-        p.mesh.position.y += dt * 2.4;
+        p.mesh.position.y += dt * (p.rise || 2.4);
         p.mesh.position.x += p.vx * dt;
         p.mesh.position.z += p.vz * dt;
-        p.mesh.scale.addScalar(dt * 1.1);
-        p.mesh.material.opacity = Math.max(0, (p.life / p.maxLife) * 0.55);
+        p.mesh.scale.addScalar(dt * (p.grow || 1.1));
+        p.mesh.material.opacity = Math.max(0, (p.life / p.maxLife) * (p.baseOpacity || 0.55));
       }
     }
 
-    if (this.health >= 60) return;
+    // Plameny při hoření před výbuchem
+    if (this.isBurning) {
+      this.flameTimer -= dt;
+      if (this.flameTimer <= 0) {
+        this.flameTimer = 0.08;
+        const dirX = -Math.sin(this.heading);
+        const dirZ = -Math.cos(this.heading);
+        const flameColor = Math.random() > 0.4 ? 0xf97316 : 0xfacc15;
+        const flameMat = new THREE.MeshBasicMaterial({ color: flameColor, transparent: true, opacity: 0.88 });
+        const flame = new THREE.Mesh(new THREE.SphereGeometry(0.28, 7, 6), flameMat);
+        flame.position.set(
+          this.position.x + dirX * 1.2 + (Math.random() - 0.5) * 0.6,
+          this.position.y + 1.0,
+          this.position.z + dirZ * 1.2 + (Math.random() - 0.5) * 0.6
+        );
+        this.scene.add(flame);
+        this.smokeParticles.push({
+          mesh: flame,
+          life: 0.42,
+          maxLife: 0.42,
+          vx: (Math.random() - 0.5) * 0.6,
+          vz: (Math.random() - 0.5) * 0.6,
+          rise: 3.1,
+          grow: 0.5,
+          baseOpacity: 0.88
+        });
+      }
+    }
+
+    if (this.health >= 60 && !this.exploded && !this.isBurning) return;
     this.smokeTimer -= dt;
     if (this.smokeTimer <= 0) {
-      this.smokeTimer = this.health < 25 ? 0.12 : 0.25;
+      this.smokeTimer = this.isBurning ? 0.09 : (this.exploded ? 0.22 : (this.health < 25 ? 0.12 : 0.25));
       const dirX = -Math.sin(this.heading);
       const dirZ = -Math.cos(this.heading);
       const puffMat = new THREE.MeshBasicMaterial({
-        color: this.health < 25 ? 0x1e293b : 0x64748b,
+        color: this.exploded || this.isBurning || this.health < 25 ? 0x111827 : 0x64748b,
         transparent: true,
-        opacity: 0.55
+        opacity: 0.65
       });
-      const puff = new THREE.Mesh(new THREE.SphereGeometry(0.24, 7, 6), puffMat);
+      const puff = new THREE.Mesh(new THREE.SphereGeometry(this.exploded ? 0.34 : 0.24, 7, 6), puffMat);
       puff.position.set(
-        this.position.x + dirX * 1.35 + (Math.random() - 0.5) * 0.3,
-        this.position.y + 1.05,
-        this.position.z + dirZ * 1.35 + (Math.random() - 0.5) * 0.3
+        this.position.x + dirX * 1.25 + (Math.random() - 0.5) * 0.4,
+        this.position.y + 1.15,
+        this.position.z + dirZ * 1.25 + (Math.random() - 0.5) * 0.4
       );
       this.scene.add(puff);
       this.smokeParticles.push({
         mesh: puff,
-        life: 1.1,
-        maxLife: 1.1,
+        life: this.exploded ? 1.5 : 1.1,
+        maxLife: this.exploded ? 1.5 : 1.1,
         vx: (Math.random() - 0.5) * 0.8,
         vz: (Math.random() - 0.5) * 0.8
       });
@@ -516,6 +630,7 @@ export class CarEntity {
 
   update(dt, keys) {
     this.updateSmoke(dt);
+    if (this.exploded) return 0;
 
     if (this.stunTimer > 0) {
       this.stunTimer = Math.max(0, this.stunTimer - dt);
@@ -650,6 +765,10 @@ export function resolveCarCollisions(cars) {
       const avz = -Math.cos(a.heading) * aSpeed + a.impactVz;
       const bvx = -Math.sin(b.heading) * bSpeed + b.impactVx;
       const bvz = -Math.cos(b.heading) * bSpeed + b.impactVz;
+
+      const aIsTraffic = !a.occupied && !a.takenByPlayer && Math.hypot(a.impactVx, a.impactVz) < 0.5;
+      const bIsTraffic = !b.occupied && !b.takenByPlayer && Math.hypot(b.impactVx, b.impactVz) < 0.5;
+      if (aIsTraffic && bIsTraffic) continue;
 
       const relVn = (avx - bvx) * nx + (avz - bvz) * nz;
       if (relVn > 0.4) {

@@ -320,19 +320,26 @@ function buildZamek(group, bounds, originX = 125.87, originZ = 85.97, baseY = 0,
     group.add(gableN);
   }
 
-  // Vstupní pilíře čestného dvora na severní straně
+  // Vstupní pilíře čestného dvora na severní straně + podezdívka až na dno příkopu
   const gateZ = northZ - northLen / 2 + 1.5;
+  const gateDepthBelow = 8.0;
   for (const side of [-1, 1]) {
-    const pillar = new THREE.Mesh(new THREE.BoxGeometry(1.4, 4.2, 1.4), trimMat);
-    pillar.position.set(side * 4.5, 2.1, gateZ);
+    const pillar = new THREE.Mesh(new THREE.BoxGeometry(1.4, 4.2 + gateDepthBelow, 1.4), trimMat);
+    pillar.position.set(side * 4.5, (4.2 - gateDepthBelow) * 0.5, gateZ);
     group.add(pillar);
+    addZamekCollider(side * 4.5, gateZ, 1.4, 1.4, 4.2);
   }
-  const lowWallL = new THREE.Mesh(new THREE.BoxGeometry(southX - wingThick / 2 - 5, 1.6, 0.7), trimMat);
-  lowWallL.position.set(-(southX - wingThick / 2 + 4.5) / 2, 0.8, gateZ);
+  const lowWallW = southX - wingThick / 2 - 5;
+  const lowWallCx = (southX - wingThick / 2 + 4.5) / 2;
+  const lowWallL = new THREE.Mesh(new THREE.BoxGeometry(lowWallW, 1.6 + gateDepthBelow, 0.7), trimMat);
+  lowWallL.position.set(-lowWallCx, (1.6 - gateDepthBelow) * 0.5, gateZ);
   group.add(lowWallL);
+  addZamekCollider(-lowWallCx, gateZ, lowWallW, 0.7, 1.6);
+
   const lowWallR = lowWallL.clone();
-  lowWallR.position.x = -lowWallL.position.x;
+  lowWallR.position.x = lowWallCx;
   group.add(lowWallR);
+  addZamekCollider(lowWallCx, gateZ, lowWallW, 0.7, 1.6);
 
   // 5. Západní spojovací křídlo směrem ke kostelu sv. Markéty
   const connW = 16;

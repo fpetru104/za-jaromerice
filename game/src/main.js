@@ -9,6 +9,7 @@ import { CollisionWorld } from './physics/collision.js';
 import { PlayerController } from './entities/player.js';
 import { CarEntity, resolveCarCollisions } from './entities/car.js';
 import { TrafficSystem } from './entities/traffic.js';
+import { WeaponSystem } from './entities/weapons.js';
 
 const appEl = document.getElementById('app');
 const statusEl = document.getElementById('status-text');
@@ -146,6 +147,7 @@ parkingSlots.forEach((slot, idx) => {
   cars.push(parkedCar);
 });
 let activeCar = null;
+const weaponSystem = new WeaponSystem(scene, terrain, player, cars);
 
 // Stav vstupů a kamery
 const keys = new Set();
@@ -229,6 +231,7 @@ const getMapPins = () => {
     pins.push({ key, label: loc.label.replace(' Jaroměřice nad Rokytnou', ''), x, z, cat });
   }
   pins.push({ key: 'sportovni_areal', label: 'Sportovní areál', x: -351.0, z: 8.5, cat: 'landmark' });
+  pins.push({ key: 'strelnice', label: 'Střelnice (Zbraně)', x: 332.8, z: 228.8, cat: 'landmark' });
   pins.push({ key: 'auto', label: 'Auto', x: car.position.x, z: car.position.z, cat: 'landmark' });
   return pins;
 };
@@ -476,7 +479,30 @@ window.addEventListener('keydown', (e) => {
 window.addEventListener('keyup', (e) => keys.delete(e.code));
 
 renderer.domElement.addEventListener('click', () => {
-  renderer.domElement.requestPointerLock?.();
+  if (document.pointerLockElement !== renderer.domElement) {
+    renderer.domElement.requestPointerLock?.();
+  }
+});
+
+renderer.domElement.addEventListener('contextmenu', (e) => e.preventDefault());
+
+window.addEventListener('mousedown', (e) => {
+  if (mapOpen) return;
+  if (e.button === 0 && document.pointerLockElement === renderer.domElement) {
+    if (!activeCar && !inChurchInterior) {
+      weaponSystem.shoot(camera);
+    }
+  } else if (e.button === 2) {
+    if (!activeCar && !inChurchInterior) {
+      weaponSystem.setAiming(true);
+    }
+  }
+});
+
+window.addEventListener('mouseup', (e) => {
+  if (e.button === 2) {
+    weaponSystem.setAiming(false);
+  }
 });
 
 window.addEventListener('mousemove', (e) => {
@@ -489,6 +515,10 @@ window.addEventListener('mousemove', (e) => {
 window.addEventListener(
   'wheel',
   (e) => {
+    if (!mapOpen && !activeCar && !inChurchInterior && weaponSystem.hasAnyWeapon() && !e.ctrlKey) {
+      weaponSystem.cycleWeapon(e.deltaY > 0 ? 1 : -1);
+      return;
+    }
     cameraDist = Math.max(4, Math.min(45, cameraDist + e.deltaY * 0.01));
   },
   { passive: true }
@@ -514,6 +544,7 @@ function toggleVehicle() {
     let nearest = null;
     let bestDist = 5.5;
     for (const c of cars) {
+      if (c.exploded) continue;
       const d = player.position.distanceTo(c.position);
       if (d < bestDist) {
         bestDist = d;
@@ -747,6 +778,7 @@ async function init() {
   }
 
   player.snapToTerrain();
+  weaponSystem.refreshPickupHeight();
   cars.forEach((c) => c.snapToTerrain());
 }
 
@@ -775,6 +807,7 @@ function animate() {
   }
   if (trafficSystem && !inChurchInterior) trafficSystem.update(dt);
   if (!inChurchInterior) resolveCarCollisions(cars);
+  weaponSystem.update(dt, cameraYaw);
   let activeCarSpeed = 0;
   for (const c of cars) {
     const s = c.update(dt, keys);
@@ -785,11 +818,19 @@ function animate() {
   const activeSpeed = activeCar ? activeCarSpeed : playerSpeed;
 
   // Kamera třetí osoby s kolizí proti stěnám budov a terénu
-  const targetY = activePos.y + (activeCar ? 1.6 : 1.7);
+  const aiming = weaponSystem.isAiming && !activeCar && !inChurchInterior && weaponSystem.currentWeapon === 'pistol';
+  const targetFov = aiming ? 48 : 60;
+  if (Math.abs(camera.fov - targetFov) > 0.1) {
+    camera.fov += (targetFov - camera.fov) * Math.min(1, dt * 12);
+    camera.updateProjectionMatrix();
+  }
+
+  const hasPistolOut = !activeCar && !inChurchInterior && weaponSystem.currentWeapon === 'pistol';
+  const targetY = activePos.y + (activeCar ? 1.6 : (hasPistolOut ? 2.28 : 1.7));
   const dirXCam = Math.sin(cameraYaw) * Math.cos(cameraPitch);
   const dirYCam = Math.sin(cameraPitch);
   const dirZCam = Math.cos(cameraYaw) * Math.cos(cameraPitch);
-  let effectiveDist = cameraDist;
+  let effectiveDist = aiming ? Math.min(cameraDist, 3.1) : cameraDist;
 
   if (!inChurchInterior) {
     if (mapStats?.landmarkGroup) {
@@ -821,9 +862,15 @@ function animate() {
     player.mesh.visible = effectiveDist >= 0.55;
   }
 
-  const camX = activePos.x + dirXCam * effectiveDist;
+  const rightX = Math.cos(cameraYaw);
+  const rightZ = -Math.sin(cameraYaw);
+  const shoulderOff = aiming ? 0.55 : 0;
+  const lookAtX = activePos.x + rightX * shoulderOff;
+  const lookAtZ = activePos.z + rightZ * shoulderOff;
+
+  const camX = lookAtX + dirXCam * effectiveDist;
   let camY = targetY + dirYCam * effectiveDist;
-  const camZ = activePos.z + dirZCam * effectiveDist;
+  const camZ = lookAtZ + dirZCam * effectiveDist;
 
   if (!inChurchInterior) {
     const minGroundCamY = terrain.getSurfaceHeight(camX, camZ) + 0.45;
@@ -831,7 +878,7 @@ function animate() {
   }
 
   camera.position.set(camX, camY, camZ);
-  camera.lookAt(activePos.x, targetY, activePos.z);
+  camera.lookAt(lookAtX, targetY, lookAtZ);
   skyDome.position.copy(camera.position);
 
   // Stínová kamera sleduje hráče/auto
