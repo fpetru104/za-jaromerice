@@ -967,12 +967,12 @@ function hideLoadingScreen() {
 
 // Inicializace terénu a GeoJSON světa
 async function init() {
-  setLoadingProgress(20, 'Načítám výškopisný terén (ČÚZK DEM)…');
-  const hasDem = await terrain.loadOptionalDem('/terrain.json');
-  const terrainMesh = terrain.createMesh(12000, 480);
-  scene.add(terrainMesh);
-
   try {
+    setLoadingProgress(20, 'Načítám výškopisný terén (ČÚZK DEM)…');
+    const hasDem = await terrain.loadOptionalDem('/terrain.json');
+    const terrainMesh = terrain.createMesh(12000, 480);
+    scene.add(terrainMesh);
+
     setLoadingProgress(45, 'Načítám budovy, silnice a řeku (map.geojson)…');
     const stats = await loadMapWorld(scene, terrain, collisionWorld);
     mapStats = stats;
@@ -1016,13 +1016,13 @@ async function init() {
     statusEl.textContent = `Načteno (${stats.sourceName}): ${stats.buildingCount} budov, ${stats.roadCount} cest, ${stats.landmarkCount} dominant (${demLabel})`;
   } catch (err) {
     statusEl.textContent = `Chyba načtení mapy: ${err.message}`;
+  } finally {
+    player.snapToTerrain();
+    weaponSystem.refreshPositions();
+    cars.forEach((c) => c.snapToTerrain());
+    setLoadingProgress(100, 'Svět připraven!');
+    setTimeout(hideLoadingScreen, 250);
   }
-
-  player.snapToTerrain();
-  weaponSystem.refreshPositions();
-  cars.forEach((c) => c.snapToTerrain());
-  setLoadingProgress(100, 'Svět připraven!');
-  setTimeout(hideLoadingScreen, 280);
 }
 
 init();

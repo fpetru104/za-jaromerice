@@ -5,8 +5,8 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
     <title>Hrej Jaroměřice – 3D město</title>
     <link rel="icon" type="image/x-icon" href="favicon.ico" />
-    <script type="module" crossorigin src="game/dist/assets/index.js?v=20261231"></script>
-    <link rel="stylesheet" crossorigin href="game/dist/assets/index.css?v=20261231">
+    <script type="module" crossorigin src="game/dist/assets/index.js?v=20261231-2"></script>
+    <link rel="stylesheet" crossorigin href="game/dist/assets/index.css?v=20261231-2">
   </head>
   <body>
     <!-- Loading screen při prvním spuštění stránky -->
@@ -20,7 +20,15 @@
       <div style="max-width:440px;font-size:12px;line-height:1.55;color:#94a3b8;background:rgba(255,255,255,0.04);border:1px solid rgba(255,255,255,0.08);border-radius:12px;padding:12px 16px;">
         <strong style="color:#fde047;">Tipy:</strong> <strong>W A S D</strong> pohyb · <strong>2× Mezerník</strong> létání · <strong>M</strong> mapa &amp; teleporty · <strong>E</strong> auta, autobusy, bankomat &amp; Střelnice
       </div>
+      <button id="loading-skip-btn" type="button" onclick="document.getElementById('loading-screen').style.display='none'" style="display:none;margin-top:16px;padding:8px 16px;border-radius:10px;border:1px solid rgba(250,204,21,0.5);background:#1e293b;color:#fde047;font:600 13px system-ui,sans-serif;cursor:pointer;">Vstoupit do hry</button>
     </div>
+    <script>
+      setTimeout(function () {
+        var ls = document.getElementById('loading-screen');
+        var sb = document.getElementById('loading-skip-btn');
+        if (ls && ls.style.display !== 'none' && sb) sb.style.display = 'inline-block';
+      }, 8000);
+    </script>
 
     <div id="app"></div>
 
