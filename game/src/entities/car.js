@@ -492,6 +492,7 @@ export class CarEntity {
   snapToTerrain() {
     this.position.y = this.terrain.getSurfaceHeight(this.position.x, this.position.z) + 0.24;
     this.mesh.position.copy(this.position);
+    this.mesh.rotation.y = this.heading;
   }
 
   applyDamage(impactSpeed) {

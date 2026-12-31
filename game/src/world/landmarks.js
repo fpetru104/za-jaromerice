@@ -3043,6 +3043,102 @@ export function createSportHallBillboard(scene, terrain, collisionWorld = null) 
 }
 
 /**
+ * Vytvoří parkoviště pro osobní auta u hasičárny / autobusového nádraží (podél way/679064018)
+ * a vrací asfaltový mesh i pozice parkovacích stání.
+ */
+export function createBusStationParking(scene, terrain) {
+  const group = new THREE.Group();
+  const cx = -121.25;
+  const cz = -249.0;
+  const ux = -33.5 / 45.0;
+  const uz = -30.0 / 45.0;
+  const nx = -uz;
+  const nz = ux;
+
+  const lotW = 15.5;
+  const lotL = 42.0;
+
+  const asphaltMat = new THREE.MeshStandardMaterial({
+    color: 0x475569,
+    roughness: 0.9,
+    side: THREE.DoubleSide,
+    polygonOffset: true,
+    polygonOffsetFactor: -2,
+    polygonOffsetUnits: -2
+  });
+  const lineMat = new THREE.MeshBasicMaterial({
+    color: 0xf8fafc,
+    side: THREE.DoubleSide,
+    polygonOffset: true,
+    polygonOffsetFactor: -3,
+    polygonOffsetUnits: -3
+  });
+
+  // Asfaltová plocha rozdělená po mřížce přesně kopírující terén
+  const lotGeo = new THREE.PlaneGeometry(lotW, lotL, 6, 16);
+  lotGeo.rotateX(-Math.PI / 2);
+  const pos = lotGeo.attributes.position;
+  for (let i = 0; i < pos.count; i++) {
+    const lx = pos.getX(i);
+    const lz = pos.getZ(i);
+    const wx = cx + nx * lx + ux * lz;
+    const wz = cz + nz * lx + uz * lz;
+    pos.setXYZ(i, wx, terrain.getSurfaceHeight(wx, wz) + 0.21, wz);
+  }
+  lotGeo.computeVertexNormals();
+  const lotMesh = new THREE.Mesh(lotGeo, asphaltMat);
+  lotMesh.receiveShadow = true;
+  lotMesh.renderOrder = 3;
+  group.add(lotMesh);
+
+  // Bílé čáry pro obě řady parkovacích stání
+  const lineAngle = -Math.atan2(nz, nx);
+  for (let t = -19.25; t <= 19.3; t += 5.5) {
+    for (const sideOff of [-5.0, 5.0]) {
+      const wx = cx + nx * sideOff + ux * t;
+      const wz = cz + nz * sideOff + uz * t;
+      const lineGeo = new THREE.PlaneGeometry(4.6, 0.14);
+      lineGeo.rotateX(-Math.PI / 2);
+      const line = new THREE.Mesh(lineGeo, lineMat);
+      line.position.set(wx, terrain.getSurfaceHeight(wx, wz) + 0.23, wz);
+      line.rotation.y = lineAngle;
+      line.renderOrder = 4;
+      group.add(line);
+    }
+  }
+
+  // Krajní podélné bílé ohraničující čáry
+  const axisAngle = -Math.atan2(uz, ux);
+  for (const borderOff of [-7.4, 7.4]) {
+    const bGeo = new THREE.PlaneGeometry(38.5, 0.14, 14, 1);
+    bGeo.rotateX(-Math.PI / 2);
+    const bPos = bGeo.attributes.position;
+    for (let i = 0; i < bPos.count; i++) {
+      const along = bPos.getX(i);
+      const wx = cx + nx * borderOff + ux * along;
+      const wz = cz + nz * borderOff + uz * along;
+      bPos.setXYZ(i, wx, terrain.getSurfaceHeight(wx, wz) + 0.23, wz);
+    }
+    const border = new THREE.Mesh(bGeo, lineMat);
+    border.renderOrder = 4;
+    group.add(border);
+  }
+  void axisAngle;
+
+  // Souřadnice parkovacích stání pro zaparkovaná auta (čelem ke středové uličce)
+  const slots = [];
+  const headLeft = Math.atan2(nx, nz);
+  const headRight = Math.atan2(-nx, -nz);
+  for (let t = -16.5; t <= 16.6; t += 5.5) {
+    slots.push({ x: cx + nx * -5.0 + ux * t, z: cz + nz * -5.0 + uz * t, h: headLeft });
+    slots.push({ x: cx + nx * 5.0 + ux * t, z: cz + nz * 5.0 + uz * t, h: headRight });
+  }
+
+  scene.add(group);
+  return { groundMesh: lotMesh, slots };
+}
+
+/**
  * Postaví 3 výdejní boxy (AlzaBox, Z-BOX, PPL Box) na tři strany prostranství u autobusového nádraží.
  */
 export function createParcelBoxes(scene, terrain, collisionWorld = null) {
@@ -3200,6 +3296,8 @@ export function createParcelBoxes(scene, terrain, collisionWorld = null) {
   return group;
 }
 
+
+
 /**
  * Přidá 4 autobusové zastávky (skleněné přístřešky s lavičkou) do prostoru autobusového nádraží.
  */
@@ -3282,6 +3380,7 @@ export function createBusStops(scene, terrain, collisionWorld = null) {
   scene.add(group);
   return group;
 }
+
 
 
 /**
@@ -3912,4 +4011,5 @@ export function createSportovniAreal(scene, terrain, collisionWorld = null) {
   scene.add(group);
   return group;
 }
+
 

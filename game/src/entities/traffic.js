@@ -120,6 +120,20 @@ export class TrafficSystem {
     return Boolean(this.shuttleBus?.riding);
   }
 
+  estimateShuttleDistance(destX, destZ) {
+    if (!this.shuttleBus) return 0;
+    const sb = this.shuttleBus;
+    const route = this.findRoadPath ? this.findRoadPath(sb.position.x, sb.position.z, destX, destZ) : [];
+    if (!route || route.length < 2) {
+      return Math.hypot(destX - sb.position.x, destZ - sb.position.z);
+    }
+    let total = 0;
+    for (let i = 1; i < route.length; i++) {
+      total += Math.hypot(route[i].x - route[i - 1].x, route[i].z - route[i - 1].z);
+    }
+    return total;
+  }
+
   startShuttleTrip(destX, destZ, destLabel, onArrive) {
     if (!this.shuttleBus || this.shuttleBus.riding) return;
     const sb = this.shuttleBus;
