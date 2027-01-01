@@ -1244,6 +1244,17 @@ export function resolveCarCollisions(cars) {
 
         a.applyDamage(relVn);
         b.applyDamage(relVn);
+
+        if ((a.occupied || b.occupied) && relVn > 4.2) {
+          const playerCar = a.occupied ? a : b;
+          const otherCar = a.occupied ? b : a;
+          const now = performance.now();
+          if (!playerCar._lastCrashCrime || now - playerCar._lastCrashCrime > 3500) {
+            playerCar._lastCrashCrime = now;
+            const fine = otherCar.lockedForSale && otherCar.salePrice > 0 ? Math.min(otherCar.salePrice, 5000) : 1500;
+            window.__hrejPolice?.reportCrime(fine, 'Dopravní nehoda');
+          }
+        }
       }
     }
   }

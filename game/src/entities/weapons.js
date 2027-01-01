@@ -948,6 +948,11 @@ export class WeaponSystem {
           if (!ped.dead) pedMeshes.push(ped.group);
         }
       }
+      if (window.__hrejPolice?.policeUnits) {
+        for (const u of window.__hrejPolice.policeUnits) {
+          if (u.officer?.active && !u.officer.dead) pedMeshes.push(u.officer.group);
+        }
+      }
     }
     const targetMeshes = this.minigameActive
       ? this.targets.filter((t) => t.hitCooldown <= 0).map((t) => t.board)
@@ -989,6 +994,13 @@ export class WeaponSystem {
         if (pedHits.length > 0) {
           endPos.copy(pedHits[0].point);
           const pedEnt = pedHits[0].object.userData?.pedEntity;
+          const copEnt = pedHits[0].object.userData?.policeOfficer;
+          if (copEnt) {
+            window.__hrejPolice?.applyOfficerHit(copEnt, def.damage);
+            this.spawnImpactSpark(endPos, true);
+            this.spawnTracer(muzzlePos, endPos);
+            continue;
+          }
           if (pedEnt) {
             this.pedestrianSystem.applyBulletHit(pedEnt, def.damage, this.raycaster.ray.direction);
             window.__hrejPolice?.reportCrime(3000, 'Střelba do chodce');

@@ -235,7 +235,7 @@ export class PedestrianSystem {
         }
       }
 
-      // Strkání od jedoucích aut
+      // Strkání a přejíždění od jedoucích aut
       if (cars) {
         for (const c of cars) {
           if (Math.abs(c.speed) < 0.6) continue;
@@ -247,6 +247,14 @@ export class PedestrianSystem {
             const push = Math.min(14, Math.abs(c.speed) * 0.85);
             p.vx += (dx / d) * push;
             p.vz += (dz / d) * push;
+            if (c.occupied && Math.abs(c.speed) > 2.2) {
+              const now = performance.now();
+              if (!p._lastRunOverTime || now - p._lastRunOverTime > 3000) {
+                p._lastRunOverTime = now;
+                window.__hrejPolice?.reportCrime(3500, 'Sražení chodce');
+              }
+              this.applyBulletHit(p, Math.abs(c.speed) * 8, { x: dx / d, z: dz / d });
+            }
           }
         }
       }

@@ -27,6 +27,7 @@ export class PoliceSystem {
     this.catchTimer = 0;
     this.sirenTimer = 0;
     this.inPrison = false;
+    this.findRoadPath = null;
 
     this.policeUnits = []; // { car, homeX, homeZ, homeHeading, lightRed, lightBlue, speed }
     this.officers = [];
@@ -116,7 +117,7 @@ export class PoliceSystem {
     const spots = [
       { x: -58.8, z: -129.0, h: -0.25, model: 'skoda_octavia' },
       { x: -58.6, z: -122.5, h: -0.25, model: 'vw_passat' },
-      { x: 168.0, z: 36.0, h: 1.5, model: 'skoda_octavia' },
+      { x: 166.5, z: 26.5, h: 1.5, model: 'skoda_octavia' },
       { x: -68.5, z: 493.0, h: 0.0, model: 'vw_tiguan' }
     ];
 
@@ -134,13 +135,82 @@ export class PoliceSystem {
       if (this.cars) this.cars.push(car);
       this.policeUnits.push({
         car,
+        model: sp.model,
         homeX: sp.x,
         homeZ: sp.z,
         homeHeading: sp.h,
         redLightMat,
         blueLightMat,
-        respawnTimer: 0
+        respawnTimer: 0,
+        route: [],
+        routeIdx: 0,
+        repathTimer: 0,
+        officer: this.createOfficerMesh()
       });
+    }
+  }
+
+  createOfficerMesh() {
+    const g = new THREE.Group();
+    const uniformMat = new THREE.MeshStandardMaterial({ color: 0x1e3a8a, roughness: 0.6 });
+    const pantsMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.78 });
+    const skinMat = new THREE.MeshStandardMaterial({ color: 0xf4c293, roughness: 0.62 });
+    const capMat = new THREE.MeshStandardMaterial({ color: 0x172554, roughness: 0.5 });
+
+    const torso = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.18, 0.62, 12), uniformMat);
+    torso.position.y = 1.12;
+    torso.castShadow = true;
+    g.add(torso);
+
+    const head = new THREE.Mesh(new THREE.SphereGeometry(0.16, 14, 10), skinMat);
+    head.position.y = 1.62;
+    head.castShadow = true;
+    g.add(head);
+
+    const cap = new THREE.Mesh(new THREE.CylinderGeometry(0.17, 0.15, 0.11, 14), capMat);
+    cap.position.y = 1.76;
+    g.add(cap);
+
+    const legGeo = new THREE.CapsuleGeometry(0.068, 0.42, 4, 8);
+    const leftLeg = new THREE.Mesh(legGeo, pantsMat);
+    leftLeg.position.set(-0.1, 0.44, 0);
+    leftLeg.castShadow = true;
+    g.add(leftLeg);
+
+    const rightLeg = new THREE.Mesh(legGeo, pantsMat);
+    rightLeg.position.set(0.1, 0.44, 0);
+    rightLeg.castShadow = true;
+    g.add(rightLeg);
+
+    g.visible = false;
+    this.scene.add(g);
+    const officer = {
+      group: g,
+      leftLeg,
+      rightLeg,
+      x: 0,
+      z: 0,
+      phase: 0,
+      active: false,
+      health: 80,
+      dead: false,
+      respawnTimer: 0
+    };
+    g.traverse((o) => {
+      o.userData.policeOfficer = officer;
+    });
+    return officer;
+  }
+
+  applyOfficerHit(officer, dmg) {
+    if (!officer || officer.dead) return;
+    officer.health -= dmg;
+    this.reportCrime(4000, 'Útok na policistu');
+    if (officer.health <= 0) {
+      officer.dead = true;
+      officer.respawnTimer = 60;
+      officer.group.rotation.x = Math.PI * 0.5;
+      officer.group.position.y = this.terrain.getSurfaceHeight(officer.x, officer.z) + 0.22;
     }
   }
 
@@ -168,6 +238,10 @@ export class PoliceSystem {
     document.body.appendChild(this.prisonEl);
   }
 
+  setRoadFinder(fn) {
+    this.findRoadPath = fn;
+  }
+
   refreshPositions() {
     const sy = this.terrain.getSurfaceHeight(STATION_X, STATION_Z);
     this.stationPos.set(STATION_X, sy, STATION_Z);
@@ -179,24 +253,61 @@ export class PoliceSystem {
 
   reportCrime(fineAmount = 1500, reason = 'Výtržnost') {
     if (this.inPrison) return;
-    if (this.policeUnits.every((u) => u.car.exploded || u.car.occupied)) return;
-    if (this.policeUnits.every((u) => u.car.exploded || u.car.occupied)) return;
+    if (this.policeUnits.every((u) => u.car.exploded || u.car.occupied || u.car.takenByPlayer)) return;
     this.wantedFine += fineAmount;
     this.wantedLevel = Math.min(3, Math.max(1, Math.ceil(this.wantedFine / 3000)));
     this.escapeTimer = 0;
     this.weaponSystem.showToast(`Policie po tobě pátrá (${reason})! Pokuta: ${this.weaponSystem.formatKc(this.wantedFine)}`, 3.5);
   }
 
+  replaceStolenUnit(u) {
+    u.car.isPolice = false;
+    u.redLightMat.emissiveIntensity = 0.2;
+    u.blueLightMat.emissiveIntensity = 0.2;
+
+    const newCar = new CarEntity(this.scene, this.terrain, this.collisionWorld, {
+      model: u.model || 'skoda_octavia',
+      color: 0xf8fafc,
+      x: u.homeX,
+      z: u.homeZ,
+      heading: u.homeHeading,
+      displayName: 'Policie ČR'
+    });
+    newCar.isPolice = true;
+    const { redLightMat, blueLightMat } = this.addPoliceDetails(newCar);
+    if (this.cars) this.cars.push(newCar);
+
+    u.car = newCar;
+    u.redLightMat = redLightMat;
+    u.blueLightMat = blueLightMat;
+    u.respawnTimer = 0;
+  }
+
   resetUnitsHome() {
     for (const u of this.policeUnits) {
-      u.car.repair();
-      u.car.occupied = false;
-      u.car.position.set(u.homeX, 0, u.homeZ);
-      u.car.heading = u.homeHeading;
-      u.car.speed = 0;
-      u.car.snapToTerrain();
-      u.redLightMat.emissiveIntensity = 0.4;
-      u.blueLightMat.emissiveIntensity = 0.4;
+      if (u.car.occupied || u.car.takenByPlayer) {
+        this.replaceStolenUnit(u);
+      } else {
+        u.car.repair();
+        u.car.occupied = false;
+        u.car.takenByPlayer = false;
+        u.car.position.set(u.homeX, 0, u.homeZ);
+        u.car.heading = u.homeHeading;
+        u.car.speed = 0;
+        u.car.snapToTerrain();
+        u.redLightMat.emissiveIntensity = 0.4;
+        u.blueLightMat.emissiveIntensity = 0.4;
+      }
+      u.route = [];
+      u.routeIdx = 0;
+      u.repathTimer = 0;
+      if (u.officer) {
+        u.officer.active = false;
+        u.officer.dead = false;
+        u.officer.health = 80;
+        u.officer.group.rotation.x = 0;
+        u.officer.group.visible = false;
+      }
     }
   }
 
@@ -317,11 +428,17 @@ export class PoliceSystem {
 
     if (this.wantedLevel <= 0) {
       this.hudEl.style.display = 'none';
+      for (const u of this.policeUnits) {
+        if (u.officer) {
+          u.officer.active = false;
+          u.officer.group.visible = false;
+        }
+      }
       return;
     }
 
     // Pokud jsou všechna policejní auta zničena nebo zabraná hráčem, pátrání okamžitě končí
-    if (this.policeUnits.every((u) => u.car.exploded || u.car.occupied)) {
+    if (this.policeUnits.every((u) => u.car.exploded || u.car.occupied || u.car.takenByPlayer)) {
       this.wantedLevel = 0;
       this.wantedFine = 0;
       this.catchTimer = 0;
@@ -331,7 +448,7 @@ export class PoliceSystem {
     }
 
     // Pokud jsou všechna policejní auta zničena nebo zabraná hráčem, pátrání okamžitě končí
-    if (this.policeUnits.every((u) => u.car.exploded || u.car.occupied)) {
+    if (this.policeUnits.every((u) => u.car.exploded || u.car.occupied || u.car.takenByPlayer)) {
       this.wantedLevel = 0;
       this.wantedFine = 0;
       this.catchTimer = 0;
@@ -352,7 +469,13 @@ export class PoliceSystem {
 
     for (const u of this.policeUnits) {
       const c = u.car;
-      if (c.exploded || c.occupied) continue;
+      if (c.exploded || c.occupied || c.takenByPlayer) {
+        if (u.officer && u.officer.active && !u.officer.dead) {
+          u.officer.active = false;
+          u.officer.group.visible = false;
+        }
+        continue;
+      }
 
       u.redLightMat.emissiveIntensity = flash ? 2.4 : 0.2;
       u.blueLightMat.emissiveIntensity = flash ? 0.2 : 2.4;
@@ -362,31 +485,137 @@ export class PoliceSystem {
       const dist = Math.hypot(dx, dz);
       if (dist < closestDist) closestDist = dist;
 
-      // Pronásledování hráče v perimetru 500 m
-      if (dist > 3.8 && dist < 500 && !isRidingBus) {
-        const ux = dx / dist;
-        const uz = dz / dist;
-        const moveSpeed = Math.min(20, 11 + this.wantedLevel * 2.8);
-        const nx = c.position.x + ux * moveSpeed * dt;
-        const nz = c.position.z + uz * moveSpeed * dt;
-        const ny = this.terrain.getSurfaceHeight(nx, nz);
-
-        let blocked = false;
-        if (this.collisionWorld) {
-          const res = this.collisionWorld.resolveCircle(nx, nz, c.radius, ny);
-          if (res.hit) {
-            c.position.x = res.x;
-            c.position.z = res.z;
-            blocked = true;
+      // Pronásledování hráče po silnicích v perimetru 500 m
+      if (dist > 4.2 && dist < 500 && !isRidingBus && this.findRoadPath) {
+        u.repathTimer -= dt;
+        const targetMoved = Math.hypot(targetPos.x - (u.lastTargetX ?? 1e9), targetPos.z - (u.lastTargetZ ?? 1e9));
+        if (u.route.length === 0 || (u.repathTimer <= 0 && targetMoved > 14)) {
+          u.repathTimer = 2.8;
+          u.lastTargetX = targetPos.x;
+          u.lastTargetZ = targetPos.z;
+          const path = this.findRoadPath(c.position.x, c.position.z, targetPos.x, targetPos.z);
+          if (path && path.length > 0) {
+            u.route = path;
+            u.routeIdx = 0;
+            if (path.length >= 2) {
+              const sdx = path[1].x - path[0].x;
+              const sdz = path[1].z - path[0].z;
+              const dot = (c.position.x - path[0].x) * sdx + (c.position.z - path[0].z) * sdz;
+              if (dot > 0 || Math.hypot(path[0].x - c.position.x, path[0].z - c.position.z) < 7.5) {
+                u.routeIdx = 1;
+              }
+            }
           }
         }
-        if (!blocked) {
-          c.position.x = nx;
-          c.position.z = nz;
+
+        let aimX = targetPos.x;
+        let aimZ = targetPos.z;
+        let canDrive = false;
+
+        if (u.route.length > 0 && u.routeIdx < u.route.length) {
+          const wp = u.route[u.routeIdx];
+          const wDist = Math.hypot(wp.x - c.position.x, wp.z - c.position.z);
+          if (wDist < 3.8 && u.routeIdx < u.route.length - 1) {
+            u.routeIdx++;
+          }
+          if (u.routeIdx < u.route.length) {
+            const curWp = u.route[u.routeIdx];
+            const curDist = Math.hypot(curWp.x - c.position.x, curWp.z - c.position.z);
+            if (u.routeIdx === u.route.length - 1 && curDist < 4.0 && dist < 24) {
+              aimX = targetPos.x;
+              aimZ = targetPos.z;
+              canDrive = true;
+            } else if (curDist > 0.4) {
+              aimX = curWp.x;
+              aimZ = curWp.z;
+              canDrive = true;
+            }
+          }
         }
-        c.heading = Math.atan2(-ux, -uz);
-        c.snapToTerrain();
-        for (const w of c.wheels) w.rotation.x -= moveSpeed * dt * 2.6;
+
+        if (canDrive && !u.officer?.active) {
+          const wdx = aimX - c.position.x;
+          const wdz = aimZ - c.position.z;
+          const wDist = Math.hypot(wdx, wdz) || 1;
+          const ux = wdx / wDist;
+          const uz = wdz / wDist;
+          const moveSpeed = Math.min(20, 11 + this.wantedLevel * 2.8);
+          const nx = c.position.x + ux * moveSpeed * dt;
+          const nz = c.position.z + uz * moveSpeed * dt;
+          const ny = this.terrain.getSurfaceHeight(nx, nz);
+
+          let blocked = false;
+          if (this.collisionWorld) {
+            const res = this.collisionWorld.resolveCircle(nx, nz, c.radius + 0.3, ny);
+            if (res.hit) {
+              c.position.x = res.x;
+              c.position.z = res.z;
+              blocked = true;
+            }
+          }
+          if (!blocked) {
+            c.position.x = nx;
+            c.position.z = nz;
+          }
+          c.heading = Math.atan2(-ux, -uz);
+          c.snapToTerrain();
+          for (const w of c.wheels) w.rotation.x -= moveSpeed * dt * 2.6;
+        }
+      }
+
+      // Pěší policista vystoupí z auta, když je hlídka blízko hráče (dostihne ho i mimo silnici)
+      if (u.officer) {
+        if (u.officer.dead) {
+          u.officer.respawnTimer -= dt;
+          if (u.officer.respawnTimer <= 0) {
+            u.officer.dead = false;
+            u.officer.health = 80;
+            u.officer.active = false;
+            u.officer.group.rotation.x = 0;
+            u.officer.group.visible = false;
+          }
+          continue;
+        }
+        const atEndOfRoad = u.route.length > 0 && u.routeIdx >= u.route.length - 1;
+        if (!isRidingBus && ((dist < 26 && atEndOfRoad) || dist < 18)) {
+          if (!u.officer.active) {
+            u.officer.active = true;
+            u.officer.x = c.position.x + Math.cos(c.heading) * 1.6;
+            u.officer.z = c.position.z - Math.sin(c.heading) * 1.6;
+            u.officer.group.visible = true;
+          }
+        } else if (u.officer.active && (dist > 52 || isRidingBus)) {
+          u.officer.active = false;
+          u.officer.group.visible = false;
+        }
+
+        if (u.officer.active) {
+          const odx = targetPos.x - u.officer.x;
+          const odz = targetPos.z - u.officer.z;
+          const oDist = Math.hypot(odx, odz);
+          if (oDist < closestDist) closestDist = oDist;
+          if (oDist > 1.2) {
+            const runSpeed = 6.2;
+            let nx = u.officer.x + (odx / oDist) * runSpeed * dt;
+            let nz = u.officer.z + (odz / oDist) * runSpeed * dt;
+            const ny = this.terrain.getSurfaceHeight(nx, nz);
+            if (this.collisionWorld) {
+              const res = this.collisionWorld.resolveCircle(nx, nz, 0.45, ny);
+              if (res.hit) {
+                nx = res.x;
+                nz = res.z;
+              }
+            }
+            u.officer.x = nx;
+            u.officer.z = nz;
+            u.officer.group.position.set(nx, this.terrain.getSurfaceHeight(nx, nz), nz);
+            u.officer.group.rotation.y = Math.atan2(odx, odz);
+            u.officer.phase += dt * 11;
+            const sw = Math.sin(u.officer.phase) * 0.55;
+            u.officer.leftLeg.rotation.x = sw;
+            u.officer.rightLeg.rotation.x = -sw;
+          }
+        }
       }
     }
 

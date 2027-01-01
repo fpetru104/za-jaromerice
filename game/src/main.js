@@ -231,6 +231,16 @@ minimapCanvas.style.cssText =
 document.body.appendChild(minimapCanvas);
 const minimapCtx = minimapCanvas.getContext('2d');
 
+const DEV_POINT_X = 492.8;
+const DEV_POINT_Z = 31.5;
+const devRing = new THREE.Mesh(
+  new THREE.RingGeometry(1.6, 2.2, 28).rotateX(-Math.PI / 2),
+  new THREE.MeshBasicMaterial({ color: 0xfacc15, transparent: true, opacity: 0.85, side: THREE.DoubleSide })
+);
+devRing.position.set(DEV_POINT_X, terrain.getSurfaceHeight(DEV_POINT_X, DEV_POINT_Z) + 0.12, DEV_POINT_Z);
+scene.add(devRing);
+let wasInsideDevPoint = false;
+
 const extraPromptEl = document.createElement('button');
 extraPromptEl.type = 'button';
 extraPromptEl.style.cssText =
@@ -600,6 +610,7 @@ const getMapPins = () => {
   pins.push({ key: 'garage', label: 'Vlastní garáž', x: 319.0, z: -117.5, cat: 'landmark' });
   pins.push({ key: 'fuel', label: 'Čerpací stanice', x: -167.5, z: 609.0, cat: 'landmark' });
   pins.push({ key: 'police', label: 'Policie ČR · Služebna', x: -73.6, z: -138.0, cat: 'landmark' });
+  pins.push({ key: 'dev_405', label: 'K Ráji 405 (Dev +100k)', x: DEV_POINT_X, z: DEV_POINT_Z, cat: 'landmark' });
   return pins;
 };
 
@@ -861,6 +872,7 @@ window.addEventListener('keydown', (e) => {
     gasStation.refreshPositions();
     parcelSystem.refreshPositions();
     policeSystem.refreshPositions();
+    devRing.position.y = terrain.getSurfaceHeight(DEV_POINT_X, DEV_POINT_Z) + 0.12;
   }
   if (e.code === 'KeyO' && mapStats?.toggleOrtofotoRoofs) {
     mapStats.toggleOrtofotoRoofs();
@@ -1227,6 +1239,7 @@ async function init() {
     trafficSystem.spawnVillageBuses(villageCoords);
     taxiSystem.setRoadFinder(stats.findRoadPath);
     parcelSystem.setRoadFinder(stats.findRoadPath);
+    policeSystem.setRoadFinder(stats.findRoadPath);
     const parkStats = createChateauPark(scene, terrain, collisionWorld);
     const namestiMeshes = createNamestiMiru(scene, terrain, collisionWorld);
     const busParking = createBusStationParking(scene, terrain);
@@ -1271,6 +1284,7 @@ async function init() {
     gasStation.refreshPositions();
     parcelSystem.refreshPositions();
     policeSystem.refreshPositions();
+    devRing.position.y = terrain.getSurfaceHeight(DEV_POINT_X, DEV_POINT_Z) + 0.12;
     cars.forEach((c) => c.snapToTerrain());
     setLoadingProgress(100, 'Svět připraven!');
     setTimeout(hideLoadingScreen, 250);
@@ -1395,6 +1409,14 @@ function animate() {
   autobazar.update(dt);
   pedestrianSystem.update(dt, player, cars);
   parcelSystem.update(activeCar ? activeCar.position : player.position);
+  const devRef = activeCar ? activeCar.position : player.position;
+  const insideDev = Math.hypot(devRef.x - DEV_POINT_X, devRef.z - DEV_POINT_Z) < 2.6;
+  if (insideDev && !wasInsideDevPoint) {
+    weaponSystem.money += 100000;
+    weaponSystem.updateWeaponVisibility();
+    weaponSystem.showToast('Vývojářský bonus (K Ráji 405): +100 000 Kč!', 3.5);
+  }
+  wasInsideDevPoint = insideDev;
   policeSystem.update(dt, activeCar ? activeCar.position : player.position, Boolean(trafficSystem?.isShuttleRiding()), (px, pz) => {
     if (activeCar) {
       activeCar.occupied = false;
